@@ -406,6 +406,11 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 22px 0; }
 
 .question-meta-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
 .meta-tag { background: color-mix(in oklch, var(--accent) 10%, var(--surface)); color: var(--accent); }
+.meta-required { background: color-mix(in oklch, var(--danger, #c62828) 12%, var(--surface)); color: var(--danger, #b71c1c); font-weight: 600; }
+.meta-basic { background: color-mix(in oklch, var(--ok, #1b7f4d) 12%, var(--surface)); color: var(--ok, #1b6b43); font-weight: 500; }
+.scope-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }
+.scope-bar .pill { text-decoration: none; padding: 6px 12px; cursor: pointer; }
+.scope-bar .scope-active { background: var(--accent); color: #fff; font-weight: 600; }
 .meta-point { background: var(--soft); color: var(--fg); }
 .meta-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
 .meta-img { background: color-mix(in oklch, var(--warn) 12%, var(--surface)); color: var(--warn); margin-left: 4px; }

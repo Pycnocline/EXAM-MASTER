@@ -13,7 +13,10 @@
     <div class="library-top"><nav class="tabs" aria-label="题目集合">{% for key, endpoint, label in [('all','questions','全部题目'),('favorites','favorites','我的收藏'),('wrong','wrong','错题集')] %}<a class="tab {{ 'active' if key == scope }}" href="{{ url_for(endpoint) }}" {% if key == scope %}aria-current="page"{% endif %}>{{ label }}{% if key == scope %}<span>{{ total }}</span>{% endif %}</a>{% endfor %}</nav><div class="actions csv-actions desktop-only"><a class="button compact" href="{{ url_for('import_questions') }}">{{ icon('upload') }}导入题库</a><a class="button compact" href="{{ url_for('export_questions', scope=scope, format='json', **filters) }}">{{ icon('download') }}导出 JSON</a><a class="button compact" href="{{ url_for('export_questions', scope=scope, **filters) }}">{{ icon('download') }}导出 CSV</a></div></div>
     <form class="filters" method="get">
       <label class="search-field">{{ icon('search') }}<input type="search" name="search" value="{{ filters.search }}" placeholder="搜索题干、翻译、考点、标签或题号" aria-label="搜索题目" enterkeyhint="search"><button class="icon-button mobile-only" aria-label="搜索">{{ icon('arrow') }}</button><kbd>/</kbd></label>
-      <details class="filter-details" data-mobile-collapse open><summary>筛选{% if filters.type or filters.category or filters.tag or filters.exam_point or filters.difficulty %} · 已设置{% endif %}</summary><div class="filter-fields">
+      <details class="filter-details" data-mobile-collapse open><summary>筛选{% if filters.type or filters.category or filters.bank_category or filters.tag or filters.exam_point or filters.difficulty %} · 已设置{% endif %}</summary><div class="filter-fields">
+        {% if choices.bank_category %}
+        <select name="bank_category" aria-label="按必做或基础筛选"><option value="">全部层级</option>{% for value in choices.bank_category %}<option {% if filters.bank_category == value %}selected{% endif %}>{{ value }}</option>{% endfor %}</select>
+        {% endif %}
         <select name="category" aria-label="按章节分类筛选"><option value="">全部章节</option>{% for value in choices.category %}<option {% if filters.category == value %}selected{% endif %}>{{ value }}</option>{% endfor %}</select>
         {% if choices.tag %}
         <select name="tag" aria-label="按标签筛选"><option value="">全部标签</option>{% for value in choices.tag %}<option {% if filters.tag == value %}selected{% endif %}>{{ value }}</option>{% endfor %}</select>
@@ -42,7 +45,7 @@
       </td>
       <td><span class="pill">{{ q.qtype }}</span>{% if q.stem_images or q.explanation_images %}<span class="pill meta-img">含图</span>{% endif %}</td>
       <td class="quiet">{{ q.category }}</td>
-      <td><div class="tag-chips">{% for t in q.tags %}<a class="pill meta-tag" href="{{ url_for(request.endpoint, tag=t) }}">{{ t }}</a>{% else %}<span class="quiet">{{ '未设定' if q.difficulty == '无' else q.difficulty }}</span>{% endfor %}</div></td>
+      <td><div class="tag-chips">{% if q.bank_category %}<a class="pill {{ 'meta-required' if q.bank_category == '必做题' else 'meta-basic' }}" href="{{ url_for(request.endpoint, bank_category=q.bank_category) }}">{{ q.bank_category }}</a>{% endif %}{% for t in q.tags %}<a class="pill meta-tag" href="{{ url_for(request.endpoint, tag=t) }}">{{ t }}</a>{% endfor %}{% if not q.bank_category and not q.tags %}<span class="quiet">{{ '未设定' if q.difficulty == '无' else q.difficulty }}</span>{% endif %}</div></td>
       <td><div class="actions row-actions"><a class="icon-button" href="{{ url_for('edit_question',qid=q.id) }}" aria-label="编辑题目 {{ q.id }}" title="编辑">{{ icon('pen') }}</a><form method="post" action="{{ url_for('unfavorite' if q.favorite else 'favorite',qid=q.id) }}"><input type="hidden" name="next" value="{{ request.full_path }}"><button class="icon-button {{ 'saved' if q.favorite }}" aria-label="{{ '取消收藏' if q.favorite else '收藏' }}题目 {{ q.id }}" title="{{ '取消收藏' if q.favorite else '收藏' }}">{{ icon('star') }}</button></form></div></td>
     </tr>{% endfor %}
     </tbody></table></div>{{ pagination(page,pages,total,filters) }}

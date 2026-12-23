@@ -15,7 +15,7 @@ DEFAULT_BANK_NAME = '默认题库'
 FIELDS = (
     'id', 'stem', 'answer', 'difficulty', 'qtype', 'category', 'options', 'explanation',
     'bank_id', 'code', 'stem_translate', 'stem_images', 'options_translate',
-    'explanation_images', 'teacher_guidance', 'exam_point', 'tags',
+    'explanation_images', 'teacher_guidance', 'exam_point', 'tags', 'bank_category',
 )
 CSV_FIELDS = ['题号', '题干', *LETTERS, '答案', '难度', '题型', '类别', '解析']
 UPSERT = (
@@ -34,6 +34,7 @@ _QUESTION_MIGRATIONS = [
     ('teacher_guidance', "TEXT NOT NULL DEFAULT ''"),
     ('exam_point', "TEXT NOT NULL DEFAULT ''"),
     ('tags', "TEXT NOT NULL DEFAULT '[]'"),
+    ('bank_category', "TEXT NOT NULL DEFAULT ''"),
 ]
 
 _EXAM_MIGRATIONS = [
@@ -104,6 +105,7 @@ def init_db():
     conn.execute('CREATE INDEX IF NOT EXISTS idx_questions_bank_id ON questions(bank_id)')
     conn.execute('CREATE INDEX IF NOT EXISTS idx_questions_bank_cat ON questions(bank_id, category)')
     conn.execute('CREATE INDEX IF NOT EXISTS idx_questions_bank_ep ON questions(bank_id, exam_point)')
+    conn.execute('CREATE INDEX IF NOT EXISTS idx_questions_bank_bc ON questions(bank_id, bank_category)')
     conn.commit()
 
     source = current_app.config.get('SEED_CSV')
@@ -291,6 +293,7 @@ def unpack(row):
     row['stem_translate'] = str(row.get('stem_translate') or '')
     row['teacher_guidance'] = str(row.get('teacher_guidance') or '')
     row['exam_point'] = str(row.get('exam_point') or '')
+    row['bank_category'] = str(row.get('bank_category') or '')
     row['has_translation'] = bool(row['stem_translate'].strip() or any(str(v).strip() for v in row['options_translate'].values()))
     if row['qtype'] == '判断题':
         row['options'] = {'正确': '正确', '错误': '错误'}
@@ -327,6 +330,7 @@ def parse_question(data, complete=True, bank_id=None):
         'stem_translate': str(data.get('stem_translate', '') or '').strip(),
         'teacher_guidance': str(data.get('teacher_guidance', '') or '').strip(),
         'exam_point': str(data.get('exam_point', '') or '').strip(),
+        'bank_category': str(data.get('bank_category', '') or '').strip(),
     }
     if not row['id'] or (complete and (not row['stem'] or not row['answer'])):
         raise ValueError('题号、题干和答案不能为空。')
@@ -383,8 +387,8 @@ def is_feizhiyi_item(item):
 def normalize_feizhiyi_item(item, index=1):
     qid = str(item.get('id') or index).strip()
     stem_obj = item.get('stem') if isinstance(item.get('stem'), dict) else {}
-    stem_text = str(stem_obj.get('text') or '').strip()
-    stem_translate = str(stem_obj.get('translate') or '').strip()
+    stem_text = str(stem_obj.get('text') or '').replace('\r\n', '\n').replace('\r', '\n').strip()
+    stem_translate = str(stem_obj.get('translate') or '').replace('\r\n', '\n').replace('\r', '\n').strip()
     stem_images = normalize_images(stem_obj.get('images'))
 
     choice_obj = None
@@ -426,6 +430,14 @@ def normalize_feizhiyi_item(item, index=1):
             answer = str(raw_ans or '').strip()
 
     category = str(item.get('section_name') or '').strip() or '未分类'
+    bank_category = str(item.get('bank_category') or '').strip()
+    if not bank_category:
+        btags = item.get('business_tag_ids')
+        if isinstance(btags, list):
+            if 2 in btags or '2' in btags:
+                bank_category = '必做题'
+            elif 1 in btags or '1' in btags:
+                bank_category = '基础题'
     ep_obj = item.get('exam_point')
     if isinstance(ep_obj, dict):
         exam_point = str(ep_obj.get('name') or '').strip()
@@ -440,11 +452,11 @@ def normalize_feizhiyi_item(item, index=1):
             tags.append(mapped)
 
     analysis_obj = item.get('analysis') if isinstance(item.get('analysis'), dict) else {}
-    explanation = str(analysis_obj.get('text') or '').strip()
+    explanation = str(analysis_obj.get('text') or '').replace('\r\n', '\n').replace('\r', '\n').strip()
     explanation_images = normalize_images(analysis_obj.get('images'))
 
     tg_obj = item.get('teacher_guidance') if isinstance(item.get('teacher_guidance'), dict) else {}
-    teacher_guidance = str(tg_obj.get('text') or '').strip()
+    teacher_guidance = str(tg_obj.get('text') or '').replace('\r\n', '\n').replace('\r', '\n').strip()
     for img in normalize_images(tg_obj.get('images')):
         if img not in explanation_images:
             explanation_images.append(img)
@@ -454,6 +466,7 @@ def normalize_feizhiyi_item(item, index=1):
         'code': str(item.get('code') or '').strip(),
         'qtype': qtype,
         'category': category,
+        'bank_category': bank_category,
         'exam_point': exam_point,
         'tags': tags,
         'difficulty': str(item.get('difficulty') or '无').strip() or '无',
@@ -602,6 +615,7 @@ def export_json(rows, bank=None):
             'code': row['code'],
             'qtype': row['qtype'],
             'category': row['category'],
+            'bank_category': row['bank_category'],
             'exam_point': row['exam_point'],
             'tags': row['tags'],
             'difficulty': row['difficulty'],

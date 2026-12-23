@@ -5,8 +5,9 @@
 {% endmacro %}
 
 {% macro question_meta(q) %}
-{% if q.exam_point or q.tags or q.code %}
+{% if q.bank_category or q.exam_point or q.tags or q.code %}
 <div class="question-meta-bar">
+  {% if q.bank_category %}<span class="pill {{ 'meta-required' if q.bank_category == '必做题' else 'meta-basic' }}">{{ q.bank_category }}</span>{% endif %}
   {% if q.code %}<span class="pill meta-code">{{ q.code }}</span>{% endif %}
   {% if q.exam_point %}<span class="pill meta-point">考点：{{ q.exam_point }}</span>{% endif %}
   {% for tag in q.tags %}<span class="pill meta-tag">{{ tag }}</span>{% endfor %}

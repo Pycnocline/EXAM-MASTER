@@ -195,7 +195,7 @@ def delete_bank_route(bank_id):
 
 def filters(scope='all', bank_id=None):
     target_bank_id = bank_id if bank_id is not None else current_bank()['id']
-    keys = ('search', 'type', 'category', 'tag', 'exam_point', 'difficulty')
+    keys = ('search', 'type', 'category', 'bank_category', 'tag', 'exam_point', 'difficulty')
     values = {key: request.values.get(key, '').strip() for key in keys}
     values['search'] = values['search'] or request.values.get('query', '').strip()
     clauses = ['q.bank_id=?']
@@ -203,11 +203,11 @@ def filters(scope='all', bank_id=None):
     if values['search']:
         clauses.append(
             '(q.stem LIKE ? OR q.stem_translate LIKE ? OR q.id LIKE ? '
-            'OR q.code LIKE ? OR q.exam_point LIKE ? OR q.tags LIKE ?)'
+            'OR q.code LIKE ? OR q.exam_point LIKE ? OR q.tags LIKE ? OR q.bank_category LIKE ?)'
         )
         like = '%' + values['search'] + '%'
-        params += [like] * 6
-    for key, column in [('type', 'qtype'), ('category', 'category'), ('difficulty', 'difficulty')]:
+        params += [like] * 7
+    for key, column in [('type', 'qtype'), ('category', 'category'), ('bank_category', 'bank_category'), ('difficulty', 'difficulty')]:
         if values[key] and values[key] != 'all':
             clauses.append(f'q.{column}=?')
             params.append(values[key])
@@ -238,8 +238,10 @@ def choices(bank_id=None):
                 (target_bank_id,),
             )
         ]
-        for key in ('category', 'difficulty', 'exam_point')
+        for key in ('category', 'bank_category', 'difficulty', 'exam_point')
     }
+    bc_order = {'必做题': 0, '基础题': 1}
+    result['bank_category'].sort(key=lambda v: (bc_order.get(v, 99), v))
     result['tag'] = [
         row['value']
         for row in query(
@@ -313,6 +315,7 @@ def edit_question(qid=None):
         options_translate={},
         qtype=TYPES[0],
         category='',
+        bank_category='',
         exam_point='',
         tags=[],
         difficulty='无',
@@ -461,11 +464,12 @@ def index():
         one=True,
     )['n']
     groups = {}
-    for field in ('category', 'difficulty'):
+    for field in ('category', 'bank_category', 'difficulty'):
+        extra = f' AND q.{field}!=""' if field == 'bank_category' else ''
         groups[field] = query(
             f'SELECT COALESCE(NULLIF(q.{field},""),"未分类") AS name, '
             f'COUNT(*) AS n, ROUND(AVG(h.correct)*100) AS accuracy FROM history h '
-            f'JOIN questions q ON h.question_id=q.id WHERE h.user_id=? AND q.bank_id=? GROUP BY q.{field}',
+            f'JOIN questions q ON h.question_id=q.id WHERE h.user_id=? AND q.bank_id=?{extra} GROUP BY q.{field}',
             (uid, bid),
         )
     groups['tag'] = query(
@@ -626,8 +630,31 @@ def bookmark(qid):
 @app.get('/modes')
 def modes():
     bank = current_bank()
-    total = query('SELECT COUNT(*) AS n FROM questions WHERE bank_id=?', (bank['id'],), one=True)['n']
-    return render_template('modes.html', total=total, choices=choices(bank['id']))
+    selected_bc = request.args.get('bank_category', '').strip()
+    if selected_bc:
+        total = query(
+            'SELECT COUNT(*) AS n FROM questions WHERE bank_id=? AND bank_category=?',
+            (bank['id'], selected_bc),
+            one=True,
+        )['n']
+    else:
+        total = query('SELECT COUNT(*) AS n FROM questions WHERE bank_id=?', (bank['id'],), one=True)['n']
+    bc_counts = {
+        row['bank_category']: row['n']
+        for row in query(
+            'SELECT bank_category, COUNT(*) AS n FROM questions WHERE bank_id=? AND bank_category!="" GROUP BY bank_category',
+            (bank['id'],),
+        )
+    }
+    bank_total = query('SELECT COUNT(*) AS n FROM questions WHERE bank_id=?', (bank['id'],), one=True)['n']
+    return render_template(
+        'modes.html',
+        total=total,
+        bank_total=bank_total,
+        bc_counts=bc_counts,
+        selected_bc=selected_bc,
+        choices=choices(bank['id']),
+    )
 
 
 @app.post('/start_exam', endpoint='start_exam')

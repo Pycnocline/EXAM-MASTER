@@ -1,0 +1,108 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import app as exam_app
+import db
+
+
+class BankCategoryTests(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.tmpdir.name) / 'test.db'
+        exam_app.app.config.update(
+            TESTING=True,
+            DATABASE=str(self.db_path),
+            SEED_CSV=None,
+            SECRET_KEY='test-secret',
+        )
+        with exam_app.app.app_context():
+            db.init_db()
+        self.client = exam_app.app.test_client()
+        self.client.post('/register', data={'username': 'pilot', 'password': 'password123', 'confirm_password': 'password123'})
+        self.client.post('/login', data={'username': 'pilot', 'password': 'password123'})
+
+    def tearDown(self):
+        self.tmpdir.cleanup()
+
+    def test_feizhiyi_bank_category_and_filtering(self):
+        raw_payload = [
+            {
+                'id': 1001,
+                'section_name': '飞机一般知识',
+                'bank_category': '必做题',
+                'business_tag_ids': [2],
+                'code': 'REQ001',
+                'type': 1,
+                'stem': {'text': 'Required Q1?\r\nLine2', 'translate': '必做题1', 'images': []},
+                'exam_point': {'name': '2.1.1(机翼结构)'},
+                'tags': [{'name': '坑过师兄的题'}],
+                'analysis': {'text': '解析1', 'images': []},
+                'teacher_guidance': {'text': '', 'images': [None]},
+                'single_choice': {
+                    'options': [
+                        {'index': 'A', 'content': 'Opt A', 'translate': '选项A'},
+                        {'index': 'B', 'content': 'Opt B', 'translate': '选项B'},
+                    ],
+                    'answer': 'A',
+                },
+            },
+            {
+                'id': 1002,
+                'section_name': '飞机一般知识',
+                'business_tag_ids': [1],
+                'code': 'BAS001',
+                'type': 1,
+                'stem': {'text': 'Basic Q1?', 'translate': '基础题1', 'images': []},
+                'exam_point': {'name': '2.1.1(机翼结构)'},
+                'tags': [{'name': '坑过师兄的题'}],
+                'analysis': {'text': '解析2', 'images': []},
+                'teacher_guidance': {'text': '', 'images': [None]},
+                'single_choice': {
+                    'options': [
+                        {'index': 'A', 'content': 'Opt A', 'translate': '选项A'},
+                        {'index': 'B', 'content': 'Opt B', 'translate': '选项B'},
+                    ],
+                    'answer': 'B',
+                },
+            },
+        ]
+        with exam_app.app.app_context():
+            bank = db.create_bank('航线科二测试', 'desc')
+            added, updated = db.import_json(json.dumps(raw_payload, ensure_ascii=False), bank_id=bank['id'])
+            self.assertEqual((added, updated), (2, 0))
+            rows = [db.unpack(r) for r in db.query('SELECT * FROM questions WHERE bank_id=? ORDER BY id', (bank['id'],))]
+            self.assertEqual(rows[0]['bank_category'], '必做题')
+            self.assertEqual(rows[0]['stem'], 'Required Q1?\nLine2')
+            self.assertEqual(rows[0]['explanation_images'], [])
+            self.assertEqual(rows[1]['bank_category'], '基础题')
+
+            exported = json.loads(db.export_json(db.query('SELECT * FROM questions WHERE bank_id=? ORDER BY id', (bank['id'],)), bank=bank).decode('utf-8'))
+            self.assertEqual(exported['questions'][0]['bank_category'], '必做题')
+            self.assertEqual(exported['questions'][1]['bank_category'], '基础题')
+
+        self.client.post('/banks/switch', data={'bank_id': bank['id']})
+        resp_req = self.client.get('/questions?bank_category=必做题&tag=坑过师兄的题')
+        html_req = resp_req.get_data(as_text=True)
+        self.assertIn('Required Q1?', html_req)
+        self.assertNotIn('Basic Q1?', html_req)
+
+        resp_bas = self.client.get('/questions?bank_category=基础题')
+        html_bas = resp_bas.get_data(as_text=True)
+        self.assertIn('Basic Q1?', html_bas)
+        self.assertNotIn('Required Q1?', html_bas)
+
+        resp_modes = self.client.get('/modes?bank_category=必做题')
+        html_modes = resp_modes.get_data(as_text=True)
+        self.assertIn('必做题（1）', html_modes)
+        self.assertIn('基础题（1）', html_modes)
+
+        resp_exam = self.client.post('/start_exam', data={'mode': 'exam', 'question_count': 10, 'bank_category': '必做题'}, follow_redirects=True)
+        html_exam = resp_exam.get_data(as_text=True)
+        self.assertIn('Required Q1?', html_exam)
+        self.assertNotIn('Basic Q1?', html_exam)
+
+
+if __name__ == '__main__':
+    unittest.main()

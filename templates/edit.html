@@ -28,9 +28,11 @@
       <div class="extra-fields-body">
         <div class="form-grid">
           <label>考点<input name="exam_point" value="{{ question.exam_point or '' }}" list="edit-exam-point-list" placeholder="例如：2.1.1(飞机机体结构)"></label>
+          <label>必做 / 基础<input name="bank_category" value="{{ question.bank_category or '' }}" list="edit-bc-list" placeholder="例如：必做题、基础题"></label>
           <label>题目编号 / 题码<input name="code" value="{{ question.code or '' }}" placeholder="例如：T094Y6WV"></label>
         </div>
         <datalist id="edit-exam-point-list">{% for value in choices.exam_point %}<option value="{{ value }}">{% endfor %}</datalist>
+        <datalist id="edit-bc-list"><option value="必做题"><option value="基础题">{% for value in choices.bank_category %}{% if value not in ('必做题','基础题') %}<option value="{{ value }}">{% endif %}{% endfor %}</datalist>
         <label>题干中文翻译<textarea name="stem_translate" rows="2" placeholder="可选：题干的中文翻译">{{ question.stem_translate or '' }}</textarea></label>
         <fieldset><legend>选项翻译 <span class="muted small">可选，对应 A–E</span></legend><div class="option-fields">{% for key in letters %}<label><span>{{ key }}</span><input name="translate_{{ key }}" value="{{ (question.options_translate or {}).get(key,'') }}" aria-label="选项 {{ key }} 翻译"></label>{% endfor %}</div></fieldset>
         <label>题干配图 <span class="muted small">每行一个图片 URL 或 data:image base64</span><textarea name="stem_images" rows="2" placeholder="https://... 或 data:image/png;base64,...">{{ (question.stem_images or [])|join('\n') }}</textarea></label>

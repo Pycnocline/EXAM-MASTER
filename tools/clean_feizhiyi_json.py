@@ -52,6 +52,7 @@ def clean_file(input_path, output_path, bank_name, description='', embed_images=
     stats = collections.Counter()
     tag_counts = collections.Counter()
     cat_counts = collections.Counter()
+    bc_counts = collections.Counter()
 
     for idx, item in enumerate(items, 1):
         record = normalize_feizhiyi_item(item, index=idx) if is_feizhiyi_item(item) else item
@@ -75,6 +76,8 @@ def clean_file(input_path, output_path, bank_name, description='', embed_images=
                 record[field] = embedded
 
         cat_counts[record.get('category') or '未分类'] += 1
+        if record.get('bank_category'):
+            bc_counts[record['bank_category']] += 1
         for tag in record.get('tags') or []:
             tag_counts[tag] += 1
         if record.get('stem_translate'):
@@ -100,6 +103,8 @@ def clean_file(input_path, output_path, bank_name, description='', embed_images=
     Path(output_path).write_text(json.dumps(output_payload, ensure_ascii=False, indent=2), encoding='utf-8')
     print(f'清洗完成: {len(cleaned)} 题 -> {output_path}')
     print(f'章节分布: {dict(cat_counts)}')
+    if bc_counts:
+        print(f'必做/基础分布: {dict(bc_counts)}')
     print(f'标签分布: {dict(tag_counts)}')
     print(f'双语/媒体统计: {dict(stats)}')
 

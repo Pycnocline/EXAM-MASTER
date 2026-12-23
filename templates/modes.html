@@ -4,7 +4,16 @@
 {% block content %}
 <section class="page">
   <div class="page-heading"><div><p class="eyebrow">FOCUS & UNDERSTAND · {{ active_bank.name if active_bank else '默认题库' }}</p><h1>今天，怎么练？</h1><p class="lede">给自己一段不被打扰的时间，可按章节、标签与考点精准抽题。</p></div><a class="button" href="{{ url_for('banks') }}">切换题库</a></div>
-  <div class="mode-grid practice-modes" id="practice">{% for mode,label,description,glyph in [('random','随机练习','打散顺序，发现还没掌握的知识','shuffle'),('sequential','顺序练习','自动记住进度，循序渐进地理解','book'),('wrong','错题练习','重看曾经答错的题目，巩固薄弱处','history'),('favorites','收藏练习','从你标记的重点开始','star')] %}<a href="{{ url_for('practice',mode=mode) }}" class="panel mode-card">{{ icon(glyph) }}<strong>{{ label }}</strong><span>{{ description }}</span>{{ icon('arrow') }}</a>{% endfor %}</div>
+  {% if choices.bank_category %}
+  <div class="scope-bar" aria-label="快速切换练习范围">
+    <span class="quiet small">练习范围：</span>
+    <a class="pill {{ 'scope-active' if not selected_bc }}" href="{{ url_for('modes') }}">全部题目（{{ bank_total }}）</a>
+    {% for bc in choices.bank_category %}
+    <a class="pill {{ 'scope-active' if selected_bc == bc else ('meta-required' if bc == '必做题' else 'meta-basic') }}" href="{{ url_for('modes', bank_category=bc) }}">{{ bc }}（{{ bc_counts.get(bc, 0) }}）</a>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <div class="mode-grid practice-modes" id="practice">{% for mode,label,description,glyph in [('random','随机练习','打散顺序，发现还没掌握的知识','shuffle'),('sequential','顺序练习','自动记住进度，循序渐进地理解','book'),('wrong','错题练习','重看曾经答错的题目，巩固薄弱处','history'),('favorites','收藏练习','从你标记的重点开始','star')] %}<a href="{{ url_for('practice', mode=mode, bank_category=selected_bc) if selected_bc else url_for('practice', mode=mode) }}" class="panel mode-card">{{ icon(glyph) }}<strong>{{ label }}{% if selected_bc %} · {{ selected_bc }}{% endif %}</strong><span>{{ description }}</span>{{ icon('arrow') }}</a>{% endfor %}</div>
 
   <div class="exam-layout section-gap" id="exam">
     <form method="post" action="{{ url_for('start_exam') }}" class="panel setup-panel">
@@ -13,6 +22,7 @@
       <div class="form-grid">
         <label>考试模式<select name="mode" id="exam-mode"><option value="exam">模拟考试 · 不限时</option><option value="timed">限时考试 · 自动交卷</option></select></label>
         <label>题目数量<input name="question_count" type="number" min="1" value="20" required></label>
+        {% if choices.bank_category %}<label>必做 / 基础<select name="bank_category"><option value="">全部层级</option>{% for bc in choices.bank_category %}<option {% if selected_bc == bc %}selected{% endif %}>{{ bc }}</option>{% endfor %}</select></label>{% endif %}
         <label>题目章节<select name="category"><option value="">全部章节</option>{% for category in choices.category %}<option>{{ category }}</option>{% endfor %}</select></label>
         <label>题目标签<select name="tag"><option value="">全部标签</option>{% for tag in choices.tag %}<option>{{ tag }}</option>{% endfor %}</select></label>
         <label>题目类型<select name="type"><option value="">全部题型</option>{% for type in types %}<option>{{ type }}</option>{% endfor %}</select></label>
