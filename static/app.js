@@ -217,22 +217,23 @@ if (instantBtn) {
 
 if (document.body.classList.contains('focus-screen')) {
   document.addEventListener('keydown', event => {
-    if (event.ctrlKey || event.metaKey || event.altKey || event.target.matches('input[type="text"],input[type="search"],textarea,select')) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.target.matches('input[type="text"],input[type="search"],input[type="number"],textarea,select')) return;
     const key = event.key;
+    const isAnswered = document.querySelector('.question-card')?.dataset.answered === '1';
     const nextLink = document.querySelector('[data-next-link]');
     const prevLink = document.querySelector('[data-prev-link]');
     if (key === 'ArrowRight' && nextLink) { event.preventDefault(); nextLink.click(); return; }
     if (key === 'ArrowLeft' && prevLink) { event.preventDefault(); prevLink.click(); return; }
-    if ((key === 's' || key === 'S')) {
+    if (key === 's' || key === 'S') {
       const favBtn = document.querySelector('#favorite-form button');
       if (favBtn) { event.preventDefault(); favBtn.click(); }
       return;
     }
     if ((key === 'Enter' || key === ' ') && !event.target.matches('button,a')) {
-      if (nextLink) { event.preventDefault(); nextLink.click(); return; }
-      if (answerForm && answerForm.querySelector('input:checked')) { event.preventDefault(); answerForm.requestSubmit(); return; }
+      if (isAnswered && nextLink) { event.preventDefault(); nextLink.click(); return; }
+      if (!isAnswered && answerForm && answerForm.querySelector('input:checked')) { event.preventDefault(); answerForm.requestSubmit(); return; }
     }
-    if (answerForm && !nextLink) {
+    if (answerForm && !isAnswered) {
       const map = { '1': 'A', '2': 'B', '3': 'C', '4': 'D', '5': 'E', 'a': 'A', 'b': 'B', 'c': 'C', 'd': 'D', 'e': 'E' };
       const letter = map[key.toLowerCase()];
       if (letter) {
@@ -247,4 +248,112 @@ if (document.body.classList.contains('focus-screen')) {
       }
     }
   });
+
+  // Interactive Answer Sheet (答题卡) for desktop sidebar & mobile bottom sheet
+  const sheetDataEl = document.querySelector('#answer-sheet-data');
+  if (sheetDataEl) {
+    let sheetData = { items: [], currentId: '', query: '' };
+    try { sheetData = JSON.parse(sheetDataEl.textContent || '{}'); } catch { /* ignore */ }
+    const allItems = (sheetData.items || []).map((pair, idx) => ({ num: idx + 1, id: String(pair[0]), status: pair[1] }));
+    const currentId = String(sheetData.currentId || '');
+    const queryStr = sheetData.query ? `?${sheetData.query}` : '';
+    const PAGE_SIZE = 60;
+    const itemUrl = id => `/question/${encodeURIComponent(id).replace(/%2F/g, '/')}${queryStr}`;
+
+    document.querySelectorAll('[data-answer-sheet]').forEach(widget => {
+      const grid = widget.querySelector('[data-sheet-grid]');
+      const pager = widget.querySelector('[data-sheet-pager]');
+      const pageSelect = widget.querySelector('[data-sheet-page]');
+      const prevBtn = widget.querySelector('[data-sheet-prev]');
+      const nextBtn = widget.querySelector('[data-sheet-next]');
+      const jumpForm = widget.querySelector('[data-sheet-jump]');
+      const filterBtns = [...widget.querySelectorAll('[data-sheet-filter]')];
+      let activeFilter = 'all';
+      let currentPage = 0;
+
+      function getFiltered() {
+        if (activeFilter === 'all') return allItems;
+        const target = Number(activeFilter);
+        return allItems.filter(item => item.status === target);
+      }
+
+      function render(snapToCurrent = false) {
+        const list = getFiltered();
+        const totalPages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+        if (snapToCurrent) {
+          const curPos = list.findIndex(item => item.id === currentId);
+          currentPage = curPos >= 0 ? Math.floor(curPos / PAGE_SIZE) : 0;
+        }
+        currentPage = Math.max(0, Math.min(currentPage, totalPages - 1));
+
+        if (pager && pageSelect) {
+          pager.hidden = totalPages <= 1;
+          pageSelect.innerHTML = '';
+          for (let p = 0; p < totalPages; p++) {
+            const start = p * PAGE_SIZE;
+            const end = Math.min(list.length, start + PAGE_SIZE) - 1;
+            const opt = document.createElement('option');
+            opt.value = String(p);
+            opt.textContent = `${list[start].num} - ${list[end].num}`;
+            if (p === currentPage) opt.selected = true;
+            pageSelect.appendChild(opt);
+          }
+          if (prevBtn) prevBtn.disabled = currentPage === 0;
+          if (nextBtn) nextBtn.disabled = currentPage >= totalPages - 1;
+        }
+
+        if (!grid) return;
+        grid.innerHTML = '';
+        if (!list.length) {
+          const empty = document.createElement('p');
+          empty.className = 'muted small sheet-empty';
+          empty.textContent = '当前筛选下暂无题目';
+          grid.appendChild(empty);
+          return;
+        }
+        const frag = document.createDocumentFragment();
+        const slice = list.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
+        for (const item of slice) {
+          const a = document.createElement('a');
+          a.href = itemUrl(item.id);
+          a.textContent = String(item.num);
+          a.className = 'sheet-cell'
+            + (item.status === 1 ? ' is-correct' : item.status === 0 ? ' is-wrong' : '')
+            + (item.id === currentId ? ' is-current' : '');
+          a.title = `第 ${item.num} 题（${item.status === 1 ? '已对' : item.status === 0 ? '曾错' : '未做'}）`;
+          if (item.id === currentId) a.setAttribute('aria-current', 'true');
+          frag.appendChild(a);
+        }
+        grid.appendChild(frag);
+      }
+
+      filterBtns.forEach(btn => btn.addEventListener('click', () => {
+        activeFilter = btn.dataset.sheetFilter || 'all';
+        filterBtns.forEach(b => b.classList.toggle('active', b === btn));
+        render(true);
+      }));
+      pageSelect?.addEventListener('change', () => { currentPage = Number(pageSelect.value) || 0; render(false); });
+      prevBtn?.addEventListener('click', () => { if (currentPage > 0) { currentPage--; render(false); } });
+      nextBtn?.addEventListener('click', () => { currentPage++; render(false); });
+      jumpForm?.addEventListener('submit', event => {
+        event.preventDefault();
+        const input = jumpForm.querySelector('input[type="number"]');
+        const num = Number(input?.value);
+        if (num >= 1 && num <= allItems.length) {
+          location.href = itemUrl(allItems[num - 1].id);
+        } else if (input) {
+          input.focus();
+        }
+      });
+
+      render(true);
+    });
+
+    const practiceSheet = document.querySelector('#practice-sheet');
+    if (practiceSheet) {
+      document.querySelector('[data-open-practice-sheet]')?.addEventListener('click', () => practiceSheet.showModal());
+      practiceSheet.querySelector('[data-close-practice-sheet]')?.addEventListener('click', () => practiceSheet.close());
+      practiceSheet.addEventListener('click', event => { if (event.target === practiceSheet) practiceSheet.close(); });
+    }
+  }
 }

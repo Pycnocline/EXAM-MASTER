@@ -454,3 +454,26 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 22px 0; }
 .chip { display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); font-size: 12px; text-decoration: none; transition: all .12s; }
 .chip:hover { border-color: var(--fg); color: var(--fg); }
 .chip.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 500; }
+
+/* Practice Answer Sheet (答题卡) */
+.sheet-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.sheet-widget { display: grid; gap: 10px; margin-top: 12px; }
+.sheet-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.sheet-filter-btn { padding: 5px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--muted); font-size: 11px; cursor: pointer; text-align: center; transition: all .12s; }
+.sheet-filter-btn:hover { border-color: var(--fg); color: var(--fg); }
+.sheet-filter-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.sheet-filter-btn.is-correct:not(.active) { color: var(--success); }
+.sheet-filter-btn.is-wrong:not(.active) { color: var(--danger); }
+.sheet-controls { display: grid; gap: 6px; }
+.sheet-jump { display: flex; gap: 6px; align-items: center; }
+.sheet-jump input { flex: 1; min-width: 0; min-height: 34px; padding: 4px 8px; font-size: 12px; }
+.sheet-pager { display: flex; align-items: center; gap: 4px; }
+.sheet-pager select { flex: 1; min-height: 32px; padding: 3px 8px; font-size: 12px; }
+.sheet-pager .icon-button { width: 32px; height: 32px; flex-shrink: 0; }
+.sheet-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; max-height: 320px; overflow-y: auto; padding: 2px; }
+.sheet-cell { display: grid; place-items: center; min-height: 32px; border: 1px solid var(--border); border-radius: 6px; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--muted); background: var(--surface); text-decoration: none; transition: all .12s; }
+.sheet-cell:hover { border-color: var(--accent); color: var(--fg); }
+.sheet-cell.is-correct { background: color-mix(in oklch, var(--success) 13%, var(--surface)); border-color: color-mix(in oklch, var(--success) 35%, var(--border)); color: var(--success); font-weight: 500; }
+.sheet-cell.is-wrong { background: color-mix(in oklch, var(--danger) 12%, var(--surface)); border-color: color-mix(in oklch, var(--danger) 35%, var(--border)); color: var(--danger); font-weight: 500; }
+.sheet-cell.is-current { outline: 2px solid var(--accent); outline-offset: 1px; font-weight: 700; color: var(--fg); }
+.sheet-empty { grid-column: 1 / -1; text-align: center; padding: 14px 0; }

@@ -4,6 +4,7 @@ import os
 import random
 from datetime import datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlencode
 
 from flask import Flask, Response, abort, flash, g, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -703,10 +704,14 @@ def show_question(qid, mode=None):
     }
     if 'bank_category' in request.args and request.args.get('bank_category') != active_bc:
         practice_filters['bank_category'] = request.args.get('bank_category', '')
-    answered = {
-        item['question_id']
-        for item in query('SELECT DISTINCT question_id FROM history WHERE user_id=?', (uid,))
-    }
+    status_rows = query(
+        'SELECT h.question_id, h.correct FROM history h '
+        'INNER JOIN (SELECT question_id, MAX(id) AS max_id FROM history WHERE user_id=? GROUP BY question_id) latest '
+        'ON h.id = latest.max_id',
+        (uid,),
+    )
+    status_map = {item['question_id']: int(item['correct']) for item in status_rows}
+    answered = set(status_map.keys())
     result = query(
         'SELECT * FROM history WHERE id=? AND user_id=? AND question_id=?',
         (request.args.get('attempt'), uid, qid),
@@ -715,7 +720,8 @@ def show_question(qid, mode=None):
     cur_idx = ids.index(qid) if qid in ids else -1
     start = cur_idx + 1 if cur_idx >= 0 else 0
     following = ids[start:] + ids[:start]
-    next_id = next((item for item in following if item not in answered | {qid}), next(iter(following), None))
+    next_unanswered_id = next((item for item in following if item not in answered | {qid}), None)
+    next_id = ids[cur_idx + 1] if (cur_idx >= 0 and cur_idx + 1 < len(ids)) else (ids[0] if len(ids) > 1 else None)
     prev_id = ids[cur_idx - 1] if cur_idx > 0 else (ids[-1] if len(ids) > 1 else None)
     if request.method == 'POST':
         if row['issue']:
@@ -731,17 +737,29 @@ def show_question(qid, mode=None):
                 (uid, qid, answer, correct),
             ).lastrowid
         if mode == 'sequential':
-            set_seq_qid(uid, bid, next_id, effective_bc)
+            set_seq_qid(uid, bid, next_unanswered_id or next_id, effective_bc)
         return redirect(url_for('show_question', qid=qid, mode=mode, attempt=attempt, **practice_filters))
     if mode == 'sequential' and not result:
         set_seq_qid(uid, bid, qid, effective_bc)
     favorite = query('SELECT * FROM favorites WHERE user_id=? AND question_id=?', (uid, qid), one=True)
     next_url = (
-        url_for('show_question', qid=next_id, mode=mode, **practice_filters)
-        if mode == 'sequential' and next_id
-        else url_for('practice', mode=mode if mode != 'single' else 'random', **practice_filters)
+        url_for('practice', mode='random', **practice_filters)
+        if mode == 'random'
+        else (url_for('show_question', qid=next_id, mode=mode, **practice_filters) if next_id else None)
     )
     prev_url = url_for('show_question', qid=prev_id, mode=mode, **practice_filters) if prev_id else None
+    next_unanswered_url = (
+        url_for('show_question', qid=next_unanswered_id, mode=mode, **practice_filters)
+        if next_unanswered_id
+        else None
+    )
+    sheet_items = [[item_id, status_map.get(item_id, -1)] for item_id in ids]
+    sheet_counts = {
+        'correct': sum(1 for _, s in sheet_items if s == 1),
+        'wrong': sum(1 for _, s in sheet_items if s == 0),
+        'unanswered': sum(1 for _, s in sheet_items if s == -1),
+    }
+    sheet_query = urlencode({'mode': mode, **practice_filters})
     return render_template(
         'question.html',
         question=row,
@@ -750,10 +768,14 @@ def show_question(qid, mode=None):
         favorite=favorite,
         next_url=next_url,
         prev_url=prev_url,
+        next_unanswered_url=next_unanswered_url,
         position=cur_idx + 1 if cur_idx >= 0 else 1,
         total=len(ids),
         answered=len(set(ids) & answered),
         practice_filters=practice_filters,
+        sheet_items=sheet_items,
+        sheet_counts=sheet_counts,
+        sheet_query=sheet_query,
     )
 
 

@@ -153,6 +153,46 @@ class BankCategoryTests(unittest.TestCase):
         self.assertIn('Req Alpha', all_html)
         self.assertIn('Basic Beta', all_html)
 
+    def test_practice_navigation_and_answer_sheet_data(self):
+        raw_payload = [
+            {
+                'id': 3001, 'section_name': 'S1', 'bank_category': '必做题', 'type': 1,
+                'stem': {'text': 'Q1', 'translate': '', 'images': []},
+                'exam_point': {'name': ''}, 'tags': [],
+                'analysis': {'text': '', 'images': []}, 'teacher_guidance': {'text': '', 'images': []},
+                'single_choice': {'options': [{'index': 'A', 'content': 'A'}, {'index': 'B', 'content': 'B'}], 'answer': 'A'},
+            },
+            {
+                'id': 3002, 'section_name': 'S1', 'bank_category': '必做题', 'type': 1,
+                'stem': {'text': 'Q2', 'translate': '', 'images': []},
+                'exam_point': {'name': ''}, 'tags': [],
+                'analysis': {'text': '', 'images': []}, 'teacher_guidance': {'text': '', 'images': []},
+                'single_choice': {'options': [{'index': 'A', 'content': 'A'}, {'index': 'B', 'content': 'B'}], 'answer': 'B'},
+            },
+        ]
+        with exam_app.app.app_context():
+            bank = db.create_bank('答题卡测试', 'desc')
+            db.import_json(json.dumps(raw_payload, ensure_ascii=False), bank_id=bank['id'])
+        self.client.post('/banks/switch', data={'bank_scope': f"{bank['id']}|必做题"})
+
+        resp = self.client.get('/practice/sequential', follow_redirects=True)
+        html = resp.get_data(as_text=True)
+        # Before answering, BOTH prev and next links must exist for ← / → shortcuts
+        self.assertIn('data-answered="0"', html)
+        self.assertIn('data-prev-link', html)
+        self.assertIn('data-next-link', html)
+        self.assertIn('id="answer-sheet-data"', html)
+        self.assertIn('["3001", -1]', html)
+        self.assertIn('["3002", -1]', html)
+
+        # Submit wrong answer on 3001 -> status becomes 0 in answer sheet and data-answered="1"
+        resp2 = self.client.post(resp.request.full_path, data={'answer': 'B'}, follow_redirects=True)
+        html2 = resp2.get_data(as_text=True)
+        self.assertIn('data-answered="1"', html2)
+        self.assertIn('data-prev-link', html2)
+        self.assertIn('data-next-link', html2)
+        self.assertIn('["3001", 0]', html2)
+
 
 if __name__ == '__main__':
     unittest.main()
