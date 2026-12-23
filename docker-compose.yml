@@ -1,0 +1,13 @@
+services:
+  exam-master:
+    build: .
+    container_name: exam-master
+    restart: unless-stopped
+    ports:
+      - "32220:32220"
+    environment:
+      - SECRET_KEY=${SECRET_KEY:-change-me-in-production}
+      - EXAM_DATABASE=/data/database.db
+      - MAX_CONTENT_LENGTH=67108864
+    volumes:
+      - ./data:/data

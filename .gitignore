@@ -29,3 +29,7 @@ __pycache__/
 gradle-8.4/
 gradle-8.4-bin.zip
 .gradle/
+
+# Local dev venv and runtime data
+.venv/
+data/

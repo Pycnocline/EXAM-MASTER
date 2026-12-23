@@ -1,4 +1,4 @@
-"""EXAM-MASTER: a small, server-rendered question bank and study app."""
+"""EXAM-MASTER: a multi-bank, multi-user, server-rendered question bank and study app."""
 import json
 import os
 import random
@@ -8,18 +8,39 @@ from pathlib import Path
 from flask import Flask, Response, abort, flash, g, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from db import (FIELDS, LETTERS, TYPES, UPSERT, close_db, export_csv, get_db, grade,
-                import_csv, init_db, parse_question, query, question, unpack)
+from db import (
+    DEFAULT_BANK_ID, FIELDS, LETTERS, TYPES, UPSERT,
+    close_db, create_bank, delete_bank, export_csv, export_json,
+    get_bank, get_db, get_seq_qid, grade, import_csv, import_json,
+    init_db, list_banks, parse_question, query, question,
+    set_seq_qid, unpack, update_bank,
+)
 
 ROOT = Path(__file__).resolve().parent
 app = Flask(__name__)
-app.config.update(SECRET_KEY=os.environ.get('SECRET_KEY', 'exam-master-local'),
-                  DATABASE=os.environ.get('EXAM_DATABASE', str(ROOT / 'database.db')),
-                  SEED_CSV=os.environ.get('EXAM_SEED_CSV', str(ROOT / 'questions.csv')),
-                  PERMANENT_SESSION_LIFETIME=timedelta(days=7))
+app.config.update(
+    SECRET_KEY=os.environ.get('SECRET_KEY', 'exam-master-local'),
+    DATABASE=os.environ.get('EXAM_DATABASE', str(ROOT / 'database.db')),
+    SEED_CSV=os.environ.get('EXAM_SEED_CSV', str(ROOT / 'questions.csv')),
+    PERMANENT_SESSION_LIFETIME=timedelta(days=7),
+    MAX_CONTENT_LENGTH=int(os.environ.get('MAX_CONTENT_LENGTH', 64 * 1024 * 1024)),
+)
 app.teardown_appcontext(close_db)
 with app.app_context():
     init_db()
+
+
+def current_bank():
+    bank_id = session.get('bank_id')
+    if bank_id:
+        bank = get_bank(bank_id)
+        if bank:
+            return bank
+    bank = get_bank(DEFAULT_BANK_ID)
+    if bank:
+        return bank
+    banks = list_banks()
+    return banks[0] if banks else {'id': DEFAULT_BANK_ID, 'name': '默认题库', 'description': ''}
 
 
 @app.before_request
@@ -27,13 +48,30 @@ def current_user():
     g.user = query('SELECT * FROM users WHERE id=?', (session.get('user_id'),), one=True)
     if request.endpoint and request.endpoint not in ('login', 'register', 'static') and not g.user:
         return redirect(url_for('login'))
+    if g.user:
+        g.bank = current_bank()
 
 
 @app.context_processor
 def shared_context():
-    counts = {row['qtype']: row['n'] for row in query('SELECT qtype,COUNT(*) AS n FROM questions GROUP BY qtype')}
-    return dict(types=TYPES, letters=LETTERS, today=datetime.now().strftime('%Y年%m月%d日'),
-                type_counts={key: counts[key] for key in TYPES if key in counts}, bank_total=sum(counts.values()))
+    if not getattr(g, 'user', None):
+        return dict(types=TYPES, letters=LETTERS, today=datetime.now().strftime('%Y年%m月%d日'),
+                    type_counts={}, bank_total=0, banks=[], active_bank=None, active_seq_qid=None)
+    bank = getattr(g, 'bank', None) or current_bank()
+    counts = {
+        row['qtype']: row['n']
+        for row in query('SELECT qtype,COUNT(*) AS n FROM questions WHERE bank_id=? GROUP BY qtype', (bank['id'],))
+    }
+    return dict(
+        types=TYPES,
+        letters=LETTERS,
+        today=datetime.now().strftime('%Y年%m月%d日'),
+        type_counts={key: counts[key] for key in TYPES if key in counts},
+        bank_total=sum(counts.values()),
+        banks=list_banks(),
+        active_bank=bank,
+        active_seq_qid=get_seq_qid(g.user['id'], bank['id']),
+    )
 
 
 @app.route('/login', methods=['GET', 'POST'], endpoint='login')
@@ -53,8 +91,10 @@ def auth():
                 error = '密码至少 6 位，两次输入需要一致。'
             else:
                 with get_db() as conn:
-                    conn.execute('INSERT INTO users (username,password_hash) VALUES (?,?)',
-                                 (name, generate_password_hash(password)))
+                    conn.execute(
+                        'INSERT INTO users (username,password_hash) VALUES (?,?)',
+                        (name, generate_password_hash(password)),
+                    )
                 flash('账号已创建，请登录。', 'success')
                 return redirect(url_for('login'))
         elif user and check_password_hash(user['password_hash'], password):
@@ -72,29 +112,143 @@ def logout():
     return redirect(url_for('login'))
 
 
-def filters(scope='all'):
-    values = {key: request.values.get(key, '').strip() for key in ('search', 'type', 'category', 'difficulty')}
+@app.get('/banks')
+def banks():
+    uid = g.user['id']
+    items = []
+    for bank in list_banks():
+        answered = query(
+            'SELECT COUNT(DISTINCT h.question_id) AS n FROM history h '
+            'JOIN questions q ON q.id=h.question_id WHERE h.user_id=? AND q.bank_id=?',
+            (uid, bank['id']),
+            one=True,
+        )['n']
+        categories = query(
+            'SELECT COUNT(DISTINCT category) AS n FROM questions WHERE bank_id=? AND category!=""',
+            (bank['id'],),
+            one=True,
+        )['n']
+        tag_count = query(
+            'SELECT COUNT(DISTINCT j.value) AS n FROM questions q, json_each(q.tags) j WHERE q.bank_id=?',
+            (bank['id'],),
+            one=True,
+        )['n']
+        bank['answered'] = answered
+        bank['categories'] = categories
+        bank['tag_count'] = tag_count
+        items.append(bank)
+    return render_template('banks.html', bank_items=items)
+
+
+@app.post('/banks/switch')
+def switch_bank():
+    bank_id = request.form.get('bank_id', type=int)
+    bank = get_bank(bank_id) if bank_id else None
+    if not bank:
+        flash('未找到目标题库。', 'error')
+        return redirect(url_for('banks'))
+    session['bank_id'] = bank['id']
+    target = request.form.get('next') or url_for('questions')
+    return redirect(target)
+
+
+@app.post('/banks/create')
+def create_bank_route():
+    name = request.form.get('name', '').strip()
+    description = request.form.get('description', '').strip()
+    try:
+        bank = create_bank(name, description)
+        session['bank_id'] = bank['id']
+        flash(f'已创建并切换到题库“{bank["name"]}”。', 'success')
+    except ValueError as exc:
+        flash(str(exc), 'error')
+    return redirect(url_for('banks'))
+
+
+@app.post('/banks/<int:bank_id>/edit')
+def edit_bank_route(bank_id):
+    if not get_bank(bank_id):
+        abort(404)
+    try:
+        bank = update_bank(bank_id, request.form.get('name', ''), request.form.get('description', ''))
+        flash(f'已更新题库“{bank["name"]}”。', 'success')
+    except ValueError as exc:
+        flash(str(exc), 'error')
+    return redirect(url_for('banks'))
+
+
+@app.post('/banks/<int:bank_id>/delete')
+def delete_bank_route(bank_id):
+    bank = get_bank(bank_id)
+    if not bank:
+        abort(404)
+    try:
+        delete_bank(bank_id)
+        if session.get('bank_id') == bank_id:
+            remaining = list_banks()
+            session['bank_id'] = remaining[0]['id'] if remaining else DEFAULT_BANK_ID
+        flash(f'已删除题库“{bank["name"]}”，原有答题记录仍保留。', 'success')
+    except ValueError as exc:
+        flash(str(exc), 'error')
+    return redirect(url_for('banks'))
+
+
+def filters(scope='all', bank_id=None):
+    target_bank_id = bank_id if bank_id is not None else current_bank()['id']
+    keys = ('search', 'type', 'category', 'tag', 'exam_point', 'difficulty')
+    values = {key: request.values.get(key, '').strip() for key in keys}
     values['search'] = values['search'] or request.values.get('query', '').strip()
-    clauses, params = [], []
+    clauses = ['q.bank_id=?']
+    params = [target_bank_id]
     if values['search']:
-        clauses.append('(q.stem LIKE ? OR q.id LIKE ?)')
-        params += ['%' + values['search'] + '%'] * 2
+        clauses.append(
+            '(q.stem LIKE ? OR q.stem_translate LIKE ? OR q.id LIKE ? '
+            'OR q.code LIKE ? OR q.exam_point LIKE ? OR q.tags LIKE ?)'
+        )
+        like = '%' + values['search'] + '%'
+        params += [like] * 6
     for key, column in [('type', 'qtype'), ('category', 'category'), ('difficulty', 'difficulty')]:
         if values[key] and values[key] != 'all':
             clauses.append(f'q.{column}=?')
             params.append(values[key])
+    if values['tag'] and values['tag'] != 'all':
+        clauses.append('EXISTS (SELECT 1 FROM json_each(q.tags) t WHERE t.value=?)')
+        params.append(values['tag'])
+    if values['exam_point'] and values['exam_point'] != 'all':
+        clauses.append('q.exam_point LIKE ?')
+        params.append('%' + values['exam_point'] + '%')
     if scope in ('favorites', 'wrong'):
         table = 'favorites' if scope == 'favorites' else 'history'
-        clauses.append(f'EXISTS (SELECT 1 FROM {table} h WHERE h.question_id=q.id AND h.user_id=?'
-                       + (' AND h.correct=0)' if scope == 'wrong' else ')'))
+        clauses.append(
+            f'EXISTS (SELECT 1 FROM {table} h WHERE h.question_id=q.id AND h.user_id=?'
+            + (' AND h.correct=0)' if scope == 'wrong' else ')')
+        )
         params.append(g.user['id'])
-    return values, (' WHERE ' + ' AND '.join(clauses) if clauses else ''), params
+    return values, (' WHERE ' + ' AND '.join(clauses)), params
 
 
-def choices():
-    return {key: [row['value'] for row in query(f'SELECT DISTINCT {key} AS value FROM questions '
-                                               f'WHERE {key} IS NOT NULL AND {key}!="" ORDER BY {key}')]
-            for key in ('category', 'difficulty')}
+def choices(bank_id=None):
+    target_bank_id = bank_id if bank_id is not None else current_bank()['id']
+    result = {
+        key: [
+            row['value']
+            for row in query(
+                f'SELECT DISTINCT {key} AS value FROM questions '
+                f'WHERE bank_id=? AND {key} IS NOT NULL AND {key}!="" ORDER BY {key}',
+                (target_bank_id,),
+            )
+        ]
+        for key in ('category', 'difficulty', 'exam_point')
+    }
+    result['tag'] = [
+        row['value']
+        for row in query(
+            'SELECT DISTINCT j.value AS value FROM questions q, json_each(q.tags) j '
+            'WHERE q.bank_id=? AND j.value!="" ORDER BY j.value',
+            (target_bank_id,),
+        )
+    ]
+    return result
 
 
 def question_list(scope='all'):
@@ -102,13 +256,23 @@ def question_list(scope='all'):
     total = query('SELECT COUNT(*) AS n FROM questions q' + where, params, one=True)['n']
     pages = max(1, (total + 19) // 20)
     page = min(max(1, request.args.get('page', 1, type=int)), pages)
-    rows = query('SELECT q.*, f.tag, f.id IS NOT NULL AS favorite FROM questions q '
-                 'LEFT JOIN favorites f ON f.question_id=q.id AND f.user_id=?' + where +
-                 ' ORDER BY CAST(q.id AS INTEGER), q.id LIMIT 20 OFFSET ?',
-                 [g.user['id'], *params, (page - 1) * 20])
-    return render_template('questions.html', questions=[unpack(row) for row in rows], scope=scope,
-                           total=total, page=page, pages=pages, filters=values, choices=choices(),
-                           incomplete=total - len(practice_ids(scope)))
+    rows = query(
+        'SELECT q.*, f.tag AS fav_tag, f.id IS NOT NULL AS favorite FROM questions q '
+        'LEFT JOIN favorites f ON f.question_id=q.id AND f.user_id=?' + where +
+        ' ORDER BY CAST(q.id AS INTEGER), q.id LIMIT 20 OFFSET ?',
+        [g.user['id'], *params, (page - 1) * 20],
+    )
+    return render_template(
+        'questions.html',
+        questions=[unpack(row) for row in rows],
+        scope=scope,
+        total=total,
+        page=page,
+        pages=pages,
+        filters=values,
+        choices=choices(),
+        incomplete=total - len(practice_ids(scope)),
+    )
 
 
 @app.get('/questions')
@@ -129,17 +293,43 @@ def wrong():
 @app.route('/questions/new', methods=['GET', 'POST'])
 @app.route('/questions/<path:qid>/edit', methods=['GET', 'POST'])
 def edit_question(qid=None):
-    used_ids = {row['id'] for row in query('SELECT id FROM questions UNION SELECT question_id FROM history '
-                                         'UNION SELECT value FROM exam_sessions,json_each(question_ids)')} if not qid else set()
-    row = question(qid) if qid else dict(id=str(max((int(value) for value in used_ids if value.isdecimal()), default=0) + 1),
-                                       stem='', answer='', options={}, qtype=TYPES[0],
-                                       category='', difficulty='无', explanation='')
+    bank = current_bank()
+    used_ids = {
+        row['id']
+        for row in query(
+            'SELECT id FROM questions UNION SELECT question_id FROM history '
+            'UNION SELECT value FROM exam_sessions,json_each(question_ids)'
+        )
+    } if not qid else set()
+    row = question(qid) if qid else dict(
+        id=str(max((int(value) for value in used_ids if value.isdecimal()), default=0) + 1),
+        bank_id=bank['id'],
+        code='',
+        stem='',
+        stem_translate='',
+        stem_images=[],
+        answer='',
+        options={},
+        options_translate={},
+        qtype=TYPES[0],
+        category='',
+        exam_point='',
+        tags=[],
+        difficulty='无',
+        explanation='',
+        explanation_images=[],
+        teacher_guidance='',
+    )
     if row is None:
         abort(404)
     error = None
     if request.method == 'POST':
         try:
-            data = parse_question(dict(request.form) | ({'id': qid} if qid else {}))
+            target_bank_id = request.form.get('bank_id', type=int) or row.get('bank_id') or bank['id']
+            if not get_bank(target_bank_id):
+                target_bank_id = bank['id']
+            form_payload = dict(request.form) | ({'id': qid} if qid else {})
+            data = parse_question(form_payload, bank_id=target_bank_id)
             if not qid and data['id'] in used_ids:
                 raise ValueError('这个题号已用于题目或学习记录，请使用新题号；修改已有题目请使用编辑。')
             with get_db() as conn:
@@ -148,8 +338,15 @@ def edit_question(qid=None):
             return redirect(url_for('questions'))
         except ValueError as exc:
             error = str(exc)
-            row = dict(request.form) | {'id': qid or request.form.get('id', ''),
-                                       'options': {key: request.form.get(key, '') for key in LETTERS}}
+            row = dict(request.form) | {
+                'id': qid or request.form.get('id', ''),
+                'bank_id': request.form.get('bank_id', type=int) or bank['id'],
+                'options': {key: request.form.get(key, '') for key in LETTERS},
+                'options_translate': {key: request.form.get(f'translate_{key}', '') for key in LETTERS},
+                'stem_images': [line for line in request.form.get('stem_images', '').splitlines() if line.strip()],
+                'explanation_images': [line for line in request.form.get('explanation_images', '').splitlines() if line.strip()],
+                'tags': [t.strip() for t in request.form.get('tags', '').replace('，', ',').split(',') if t.strip()],
+            }
     return render_template('edit.html', question=row, editing=bool(qid), error=error, choices=choices()), 400 if error else 200
 
 
@@ -159,6 +356,7 @@ def delete_question(qid):
         conn.execute('DELETE FROM questions WHERE id=?', (qid,))
         conn.execute('DELETE FROM favorites WHERE question_id=?', (qid,))
         conn.execute('UPDATE users SET current_seq_qid=NULL WHERE current_seq_qid=?', (qid,))
+        conn.execute('UPDATE user_bank_progress SET current_seq_qid=NULL WHERE current_seq_qid=?', (qid,))
     flash('题目已删除，已有答题记录仍保留。', 'success')
     return redirect(url_for('questions'))
 
@@ -170,47 +368,121 @@ def import_questions():
         try:
             upload = request.files.get('file')
             if not upload or not upload.filename:
-                raise ValueError('请选择 CSV 文件。')
-            added, updated = import_csv(upload.read().decode('utf-8-sig'))
-            flash(f'导入完成：新增 {added} 题，更新 {updated} 题。', 'success')
+                raise ValueError('请选择 CSV 或 JSON 文件。')
+            raw_text = upload.read().decode('utf-8-sig')
+            filename = upload.filename.lower()
+            is_json = filename.endswith('.json') or raw_text.lstrip().startswith(('[', '{'))
+
+            target_mode = request.form.get('target_mode', 'existing')
+            if target_mode == 'new':
+                new_name = request.form.get('new_bank_name', '').strip()
+                new_desc = request.form.get('new_bank_description', '').strip()
+                if not new_name and is_json:
+                    try:
+                        meta = json.loads(raw_text)
+                        if isinstance(meta, dict) and isinstance(meta.get('bank'), dict):
+                            new_name = str(meta['bank'].get('name') or '').strip()
+                            new_desc = new_desc or str(meta['bank'].get('description') or '').strip()
+                    except json.JSONDecodeError:
+                        pass
+                if not new_name:
+                    new_name = Path(upload.filename).stem
+                bank = create_bank(new_name, new_desc)
+                target_bank_id = bank['id']
+            else:
+                target_bank_id = request.form.get('bank_id', type=int) or current_bank()['id']
+                if not get_bank(target_bank_id):
+                    target_bank_id = current_bank()['id']
+
+            if is_json:
+                added, updated = import_json(raw_text, bank_id=target_bank_id)
+            else:
+                added, updated = import_csv(raw_text, bank_id=target_bank_id)
+
+            session['bank_id'] = target_bank_id
+            bank_info = get_bank(target_bank_id)
+            flash(f'已导入到「{bank_info["name"]}」：新增 {added} 题，更新 {updated} 题。', 'success')
             return redirect(url_for('questions'))
         except (ValueError, UnicodeError) as exc:
-            error = '请使用 UTF-8 编码的 CSV 文件。' if isinstance(exc, UnicodeError) else str(exc)
+            error = '请使用 UTF-8 编码的 CSV 或 JSON 文件。' if isinstance(exc, UnicodeError) else str(exc)
     return render_template('import.html', error=error), 400 if error else 200
 
 
 @app.get('/questions/export')
 def export_questions():
     if request.args.get('template'):
-        return Response(export_csv([]), mimetype='text/csv',
-                        headers={'Content-Disposition': 'attachment; filename=question-template.csv'})
-    _, where, params = filters(request.args.get('scope', 'all'))
+        return Response(
+            export_csv([]),
+            mimetype='text/csv',
+            headers={'Content-Disposition': 'attachment; filename=question-template.csv'},
+        )
+    bank = current_bank()
+    _, where, params = filters(request.args.get('scope', 'all'), bank_id=bank['id'])
     rows = query('SELECT q.* FROM questions q' + where + ' ORDER BY CAST(q.id AS INTEGER),q.id', params)
-    return Response(export_csv(rows), mimetype='text/csv',
-                    headers={'Content-Disposition': 'attachment; filename=questions.csv'})
+    fmt = request.args.get('format', 'csv').lower()
+    if fmt == 'json':
+        return Response(
+            export_json(rows, bank=bank),
+            mimetype='application/json',
+            headers={'Content-Disposition': 'attachment; filename=questions.json'},
+        )
+    return Response(
+        export_csv(rows),
+        mimetype='text/csv',
+        headers={'Content-Disposition': 'attachment; filename=questions.csv'},
+    )
 
 
 @app.get('/', endpoint='index')
 @app.get('/statistics', endpoint='statistics')
 def index():
     uid = g.user['id']
-    stats = query('SELECT COUNT(*) AS attempts, COALESCE(SUM(correct),0) AS correct FROM history WHERE user_id=?',
-                  (uid,), one=True)
-    stats['total'] = query('SELECT COUNT(*) AS n FROM questions', one=True)['n']
-    stats['answered'] = query('SELECT COUNT(DISTINCT h.question_id) AS n FROM history h '
-                             'JOIN questions q ON q.id=h.question_id WHERE h.user_id=?', (uid,), one=True)['n']
+    bank = current_bank()
+    bid = bank['id']
+    stats = query(
+        'SELECT COUNT(*) AS attempts, COALESCE(SUM(h.correct),0) AS correct '
+        'FROM history h JOIN questions q ON q.id=h.question_id WHERE h.user_id=? AND q.bank_id=?',
+        (uid, bid),
+        one=True,
+    )
+    stats['total'] = query('SELECT COUNT(*) AS n FROM questions WHERE bank_id=?', (bid,), one=True)['n']
+    stats['answered'] = query(
+        'SELECT COUNT(DISTINCT h.question_id) AS n FROM history h '
+        'JOIN questions q ON q.id=h.question_id WHERE h.user_id=? AND q.bank_id=?',
+        (uid, bid),
+        one=True,
+    )['n']
     stats['accuracy'] = round(100 * stats['correct'] / stats['attempts']) if stats['attempts'] else 0
     stats['progress'] = round(100 * stats['answered'] / stats['total']) if stats['total'] else 0
-    stats['wrong'] = query('SELECT COUNT(DISTINCT h.question_id) AS n FROM history h JOIN questions q '
-                          'ON q.id=h.question_id WHERE h.user_id=? AND h.correct=0', (uid,), one=True)['n']
+    stats['wrong'] = query(
+        'SELECT COUNT(DISTINCT h.question_id) AS n FROM history h JOIN questions q '
+        'ON q.id=h.question_id WHERE h.user_id=? AND q.bank_id=? AND h.correct=0',
+        (uid, bid),
+        one=True,
+    )['n']
     groups = {}
     for field in ('category', 'difficulty'):
-        groups[field] = query(f'SELECT COALESCE(NULLIF(q.{field},""),"未分类") AS name, '
-                               'COUNT(*) AS n, ROUND(AVG(h.correct)*100) AS accuracy FROM history h '
-                               f'JOIN questions q ON h.question_id=q.id WHERE h.user_id=? GROUP BY q.{field}', (uid,))
-    recent = query('SELECT * FROM exam_sessions WHERE user_id=? AND completed=1 ORDER BY id DESC LIMIT 5', (uid,))
-    worst = query('SELECT q.id,q.stem,COUNT(*) AS n FROM history h JOIN questions q ON q.id=h.question_id '
-                  'WHERE h.user_id=? AND h.correct=0 GROUP BY q.id ORDER BY n DESC LIMIT 5', (uid,))
+        groups[field] = query(
+            f'SELECT COALESCE(NULLIF(q.{field},""),"未分类") AS name, '
+            f'COUNT(*) AS n, ROUND(AVG(h.correct)*100) AS accuracy FROM history h '
+            f'JOIN questions q ON h.question_id=q.id WHERE h.user_id=? AND q.bank_id=? GROUP BY q.{field}',
+            (uid, bid),
+        )
+    groups['tag'] = query(
+        'SELECT j.value AS name, COUNT(*) AS n, ROUND(AVG(h.correct)*100) AS accuracy '
+        'FROM history h JOIN questions q ON h.question_id=q.id, json_each(q.tags) j '
+        'WHERE h.user_id=? AND q.bank_id=? AND j.value!="" GROUP BY j.value ORDER BY n DESC',
+        (uid, bid),
+    )
+    recent = query(
+        'SELECT * FROM exam_sessions WHERE user_id=? AND bank_id=? AND completed=1 ORDER BY id DESC LIMIT 5',
+        (uid, bid),
+    )
+    worst = query(
+        'SELECT q.id,q.stem,COUNT(*) AS n FROM history h JOIN questions q ON q.id=h.question_id '
+        'WHERE h.user_id=? AND q.bank_id=? AND h.correct=0 GROUP BY q.id ORDER BY n DESC LIMIT 5',
+        (uid, bid),
+    )
     return render_template('dashboard.html', stats=stats, groups=groups, recent=recent, worst=worst)
 
 
@@ -219,9 +491,11 @@ def history():
     total = query('SELECT COUNT(*) AS n FROM history WHERE user_id=?', (g.user['id'],), one=True)['n']
     pages = max(1, (total + 19) // 20)
     page = min(max(1, request.args.get('page', 1, type=int)), pages)
-    rows = query('SELECT h.*,q.stem,datetime(h.timestamp,"localtime") AS display_time FROM history h '
-                 'LEFT JOIN questions q ON q.id=h.question_id WHERE h.user_id=? ORDER BY h.id DESC LIMIT 20 OFFSET ?',
-                 (g.user['id'], (page - 1) * 20))
+    rows = query(
+        'SELECT h.*,q.stem,datetime(h.timestamp,"localtime") AS display_time FROM history h '
+        'LEFT JOIN questions q ON q.id=h.question_id WHERE h.user_id=? ORDER BY h.id DESC LIMIT 20 OFFSET ?',
+        (g.user['id'], (page - 1) * 20),
+    )
     return render_template('history.html', history=rows, total=total, page=page, pages=pages)
 
 
@@ -230,25 +504,33 @@ def reset_history():
     with get_db() as conn:
         conn.execute('DELETE FROM history WHERE user_id=?', (g.user['id'],))
         conn.execute('UPDATE users SET current_seq_qid=NULL WHERE id=?', (g.user['id'],))
+        conn.execute('DELETE FROM user_bank_progress WHERE user_id=?', (g.user['id'],))
     flash('答题历史与顺序进度已重置。', 'success')
     return redirect(url_for('index'))
 
 
-def practice_ids(mode):
-    _, where, params = filters(mode if mode in ('wrong', 'favorites') else 'all')
-    return [row['id'] for row in query('SELECT q.* FROM questions q' + where +
-                                      ' ORDER BY CAST(q.id AS INTEGER),q.id', params) if not unpack(row)['issue']]
+def practice_ids(mode, bank_id=None):
+    _, where, params = filters(mode if mode in ('wrong', 'favorites') else 'all', bank_id=bank_id)
+    return [
+        row['id']
+        for row in query('SELECT q.* FROM questions q' + where + ' ORDER BY CAST(q.id AS INTEGER),q.id', params)
+        if not unpack(row)['issue']
+    ]
 
 
 @app.get('/practice/<mode>')
 def practice(mode):
     if mode not in ('random', 'sequential', 'wrong', 'favorites'):
         abort(404)
-    ids = practice_ids(mode)
-    answered = {row['question_id'] for row in query('SELECT DISTINCT question_id FROM history WHERE user_id=?', (g.user['id'],))}
+    bank = current_bank()
+    ids = practice_ids(mode, bank_id=bank['id'])
+    answered = {
+        row['question_id']
+        for row in query('SELECT DISTINCT question_id FROM history WHERE user_id=?', (g.user['id'],))
+    }
     remaining = [qid for qid in ids if qid not in answered] if mode in ('random', 'sequential') else ids
     if mode == 'sequential':
-        saved = g.user['current_seq_qid']
+        saved = get_seq_qid(g.user['id'], bank['id'])
         qid = saved if saved in ids else next(iter(remaining or ids), None)
     else:
         qid = random.choice(remaining) if remaining else None
@@ -264,12 +546,19 @@ def show_question(qid, mode=None):
     if row is None:
         abort(404)
     uid = g.user['id']
-    ids = practice_ids(mode)
-    values, _, _ = filters()
+    bid = row['bank_id']
+    ids = practice_ids(mode, bank_id=bid)
+    values, _, _ = filters(bank_id=bid)
     practice_filters = {key: value for key, value in values.items() if value}
-    answered = {item['question_id'] for item in query('SELECT DISTINCT question_id FROM history WHERE user_id=?', (uid,))}
-    result = query('SELECT * FROM history WHERE id=? AND user_id=? AND question_id=?',
-                   (request.args.get('attempt'), uid, qid), one=True)
+    answered = {
+        item['question_id']
+        for item in query('SELECT DISTINCT question_id FROM history WHERE user_id=?', (uid,))
+    }
+    result = query(
+        'SELECT * FROM history WHERE id=? AND user_id=? AND question_id=?',
+        (request.args.get('attempt'), uid, qid),
+        one=True,
+    )
     start = ids.index(qid) + 1 if qid in ids else 0
     following = ids[start:] + ids[:start]
     next_id = next((item for item in following if item not in answered | {qid}), next(iter(following), None))
@@ -282,19 +571,33 @@ def show_question(qid, mode=None):
             flash('请先填写或选择答案。', 'error')
             return redirect(url_for('show_question', qid=qid, mode=mode, **practice_filters))
         with get_db() as conn:
-            attempt = conn.execute('INSERT INTO history (user_id,question_id,user_answer,correct) VALUES (?,?,?,?)',
-                                   (uid, qid, answer, correct)).lastrowid
-            if mode == 'sequential':
-                conn.execute('UPDATE users SET current_seq_qid=? WHERE id=?', (next_id, uid))
+            attempt = conn.execute(
+                'INSERT INTO history (user_id,question_id,user_answer,correct) VALUES (?,?,?,?)',
+                (uid, qid, answer, correct),
+            ).lastrowid
+        if mode == 'sequential':
+            set_seq_qid(uid, bid, next_id)
         return redirect(url_for('show_question', qid=qid, mode=mode, attempt=attempt, **practice_filters))
     if mode == 'sequential' and not result:
-        with get_db() as conn:
-            conn.execute('UPDATE users SET current_seq_qid=? WHERE id=?', (qid, uid))
+        set_seq_qid(uid, bid, qid)
     favorite = query('SELECT * FROM favorites WHERE user_id=? AND question_id=?', (uid, qid), one=True)
-    next_url = url_for('show_question', qid=next_id, mode=mode, **practice_filters) if mode == 'sequential' and next_id else url_for('practice', mode=mode if mode != 'single' else 'random', **practice_filters)
-    return render_template('question.html', question=row, mode=mode, result=result, favorite=favorite,
-                           next_url=next_url, position=ids.index(qid) + 1 if qid in ids else 1,
-                           total=len(ids), answered=len(set(ids) & answered), practice_filters=practice_filters)
+    next_url = (
+        url_for('show_question', qid=next_id, mode=mode, **practice_filters)
+        if mode == 'sequential' and next_id
+        else url_for('practice', mode=mode if mode != 'single' else 'random', **practice_filters)
+    )
+    return render_template(
+        'question.html',
+        question=row,
+        mode=mode,
+        result=result,
+        favorite=favorite,
+        next_url=next_url,
+        position=ids.index(qid) + 1 if qid in ids else 1,
+        total=len(ids),
+        answered=len(set(ids) & answered),
+        practice_filters=practice_filters,
+    )
 
 
 @app.route('/sequential/<path:qid>', methods=['GET', 'POST'])
@@ -312,37 +615,51 @@ def bookmark(qid):
         if request.endpoint == 'unfavorite':
             conn.execute('DELETE FROM favorites WHERE user_id=? AND question_id=?', (g.user['id'], qid))
         else:
-            conn.execute('INSERT INTO favorites (user_id,question_id,tag) VALUES (?,?,?) '
-                         'ON CONFLICT(user_id,question_id) DO UPDATE SET tag=excluded.tag',
-                         (g.user['id'], qid, request.form.get('tag', '')))
+            conn.execute(
+                'INSERT INTO favorites (user_id,question_id,tag) VALUES (?,?,?) '
+                'ON CONFLICT(user_id,question_id) DO UPDATE SET tag=excluded.tag',
+                (g.user['id'], qid, request.form.get('tag', '')),
+            )
     return redirect(request.form.get('next') or url_for('show_question', qid=qid))
 
 
 @app.get('/modes')
 def modes():
-    return render_template('modes.html', total=query('SELECT COUNT(*) AS n FROM questions', one=True)['n'], choices=choices())
+    bank = current_bank()
+    total = query('SELECT COUNT(*) AS n FROM questions WHERE bank_id=?', (bank['id'],), one=True)['n']
+    return render_template('modes.html', total=total, choices=choices(bank['id']))
 
 
 @app.post('/start_exam', endpoint='start_exam')
 @app.post('/start_timed_mode', endpoint='start_timed_mode')
 def start_exam():
+    bank = current_bank()
     timed = request.endpoint == 'start_timed_mode' or request.form.get('mode') == 'timed'
     count = request.form.get('question_count', 10, type=int)
     minutes = request.form.get('duration', 10, type=int) if timed else 0
     if count < 1 or (timed and minutes < 1):
         flash('题量和限时需要大于 0。', 'error')
         return redirect(url_for('modes'))
-    _, where, params = filters()
+    _, where, params = filters(bank_id=bank['id'])
     available = [unpack(row) for row in query('SELECT q.* FROM questions q' + where, params) if not unpack(row)['issue']]
     paper = random.sample(available, min(count, len(available)))
     if not paper:
         flash('当前条件下没有题目，请先添加题目或调整筛选。', 'error')
         return redirect(url_for('modes'))
     with get_db() as conn:
-        exam_id = conn.execute('INSERT INTO exam_sessions (user_id,mode,question_ids,start_time,duration,paper) VALUES (?,?,?,?,?,?)',
-                              (g.user['id'], 'timed' if timed else 'exam', json.dumps([q['id'] for q in paper]),
-                               datetime.now().isoformat(timespec='seconds'), minutes * 60,
-                               json.dumps(paper, ensure_ascii=False))).lastrowid
+        exam_id = conn.execute(
+            'INSERT INTO exam_sessions (user_id,bank_id,mode,question_ids,start_time,duration,paper) '
+            'VALUES (?,?,?,?,?,?,?)',
+            (
+                g.user['id'],
+                bank['id'],
+                'timed' if timed else 'exam',
+                json.dumps([q['id'] for q in paper]),
+                datetime.now().isoformat(timespec='seconds'),
+                minutes * 60,
+                json.dumps(paper, ensure_ascii=False),
+            ),
+        ).lastrowid
     session['current_exam_id'] = exam_id
     return redirect(url_for('exam', exam_id=exam_id))
 
@@ -361,16 +678,25 @@ def exam(exam_id):
             row['user_answer'], row['correct'] = grade(row, request.form.getlist('answer_' + row['id']))
         score = round(100 * sum(row['correct'] for row in paper) / len(paper), 1) if paper else 0
         with get_db() as conn:
-            changed = conn.execute('UPDATE exam_sessions SET completed=1,score=?,paper=? WHERE id=? AND completed=0',
-                                   (score, json.dumps(paper, ensure_ascii=False), exam_id)).rowcount
+            changed = conn.execute(
+                'UPDATE exam_sessions SET completed=1,score=?,paper=? WHERE id=? AND completed=0',
+                (score, json.dumps(paper, ensure_ascii=False), exam_id),
+            ).rowcount
             if changed:
-                conn.executemany('INSERT INTO history (user_id,question_id,user_answer,correct) VALUES (?,?,?,?)',
-                                 [(g.user['id'], row['id'], row['user_answer'], row['correct']) for row in paper])
+                conn.executemany(
+                    'INSERT INTO history (user_id,question_id,user_answer,correct) VALUES (?,?,?,?)',
+                    [(g.user['id'], row['id'], row['user_answer'], row['correct']) for row in paper],
+                )
         if session.get('current_exam_id') == exam_id:
             session.pop('current_exam_id', None)
         return redirect(url_for('exam', exam_id=exam_id))
-    deadline = (datetime.fromisoformat(record['start_time']) + timedelta(seconds=record['duration'])).timestamp() * 1000 if record['duration'] else 0
-    return render_template('exam.html', exam=record, questions=paper, deadline=deadline, legacy=legacy)
+    deadline = (
+        (datetime.fromisoformat(record['start_time']) + timedelta(seconds=record['duration'])).timestamp() * 1000
+        if record['duration']
+        else 0
+    )
+    has_translation = any(q.get('has_translation') or q.get('stem_translate') or q.get('options_translate') for q in paper)
+    return render_template('exam.html', exam=record, questions=paper, deadline=deadline, legacy=legacy, has_translation=has_translation)
 
 
 @app.route('/exam', methods=['GET'])

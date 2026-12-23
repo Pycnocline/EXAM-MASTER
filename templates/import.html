@@ -3,13 +3,45 @@
 {% block title %}导入题库{% endblock %}
 {% block content %}
 <section class="page">
-  <div class="page-heading"><div><p class="eyebrow">BRING YOUR QUESTIONS</p><h1>把题库，带到这里</h1><p class="lede">兼容现有中文 CSV 格式，也可以从字段模板开始。</p></div><a class="button" href="{{ url_for('questions') }}">返回题库</a></div>
+  <div class="page-heading"><div><p class="eyebrow">BRING YOUR QUESTIONS</p><h1>把题库，带到这里</h1><p class="lede">支持标准 JSON（含翻译、图片、多标签、考点）、原始题库 JSON 自动清洗，以及原有 CSV 格式。</p></div><a class="button" href="{{ url_for('questions') }}">返回题库</a></div>
   <form method="post" enctype="multipart/form-data" class="panel setup-panel">
     {% if error %}<div class="notice error" role="alert">{{ error }}</div>{% endif %}
-    <label class="file-drop">{{ icon('upload') }}<strong>选择 CSV 文件</strong><span>UTF-8 编码 · 单选、多选、判断与填空</span><input name="file" type="file" accept=".csv,text/csv" required aria-label="选择 CSV 题库文件"></label>
-    <a class="text-button" href="{{ url_for('export_questions',template=1) }}">{{ icon('download') }}下载字段模板</a>
-    <div class="import-guide"><h3>同题号更新，新题号添加</h3><p>导入会覆盖相同题号的题目内容，保留学习记录。缺少题干、答案或选项的记录会保留为待补全，暂不进入练习。缺少题号、题型不支持或文件内题号重复时，会提示具体行号，整份文件都不会写入。</p><dl><dt>必需列</dt><dd>题号、题干、答案、题型</dd><dt>可选列</dt><dd>A、B、C、D、E、难度、类别、解析</dd><dt>答案示例</dt><dd>单选 A · 多选 ACD · 判断 正确/错误 · 填空 北京</dd></dl></div>
-    <div class="form-bottom"><span class="muted small">请确认题号与已有题目是否重复。</span><button class="button primary">导入题库 {{ icon('arrow') }}</button></div>
+
+    <div class="form-grid">
+      <label>导入目标
+        <select name="target_mode" id="import-target-mode">
+          <option value="existing">导入到已有题库</option>
+          <option value="new">创建新题库并导入</option>
+        </select>
+      </label>
+      <label id="import-existing-bank">选择目标题库
+        <select name="bank_id">
+          {% for b in banks %}<option value="{{ b.id }}" {% if active_bank and b.id == active_bank.id %}selected{% endif %}>{{ b.name }} ({{ b.question_count }} 题)</option>{% endfor %}
+        </select>
+      </label>
+      <label id="import-new-bank-name" hidden>新题库名称
+        <input name="new_bank_name" placeholder="留空将自动使用 JSON 内名称或文件名">
+      </label>
+      <label id="import-new-bank-desc" hidden>新题库说明 <span class="muted small">可选</span>
+        <input name="new_bank_description" placeholder="例如：民航航线运输驾驶员执照科目二">
+      </label>
+    </div>
+
+    <label class="file-drop">{{ icon('upload') }}<strong>选择 JSON 或 CSV 文件</strong><span>UTF-8 编码 · 支持标准 JSON、原始题库 JSON 与 CSV（最大 64MB）</span><input name="file" type="file" accept=".json,.csv,application/json,text/csv" required aria-label="选择 JSON 或 CSV 题库文件"></label>
+    <div class="actions">
+      <a class="text-button" href="{{ url_for('export_questions',template=1) }}">{{ icon('download') }}下载 CSV 字段模板</a>
+      <a class="text-button" href="{{ url_for('export_questions',format='json') }}">{{ icon('download') }}导出当前题库为标准 JSON</a>
+    </div>
+    <div class="import-guide">
+      <h3>支持格式说明</h3>
+      <p>同题库内相同题号更新、新题号添加；不同题库之间题号自动隔离不互相覆盖。文件解析失败或同文件题号重复时，整份文件回滚不写入。</p>
+      <dl>
+        <dt>标准 JSON</dt><dd>支持 <code>{"bank": {...}, "questions": [...]}</code> 或题目数组，含 <code>stem_translate</code>、<code>options_translate</code>、<code>stem_images</code>、<code>explanation_images</code>、<code>tags</code>、<code>exam_point</code>、<code>teacher_guidance</code>。</dd>
+        <dt>原始 JSON</dt><dd>上传飞智易等原始结构 JSON 时会自动清洗并提取章节、考点、所有标签、翻译、配图（URL 或 base64 内嵌图）与名师点拨。</dd>
+        <dt>CSV 格式</dt><dd>必需列：题号、题干、答案、题型；可选列：A–E、难度、类别、解析、考点、标签、题干翻译、题码、名师点拨。</dd>
+      </dl>
+    </div>
+    <div class="form-bottom"><span class="muted small">导入成功后会自动切换到目标题库。</span><button class="button primary">开始导入 {{ icon('arrow') }}</button></div>
   </form>
 </section>
 {% endblock %}

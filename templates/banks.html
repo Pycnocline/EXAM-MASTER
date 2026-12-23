@@ -1,0 +1,79 @@
+{% extends 'base.html' %}
+{% from '_components.html' import icon %}
+{% block title %}题库管理{% endblock %}
+{% block content %}
+<section class="page">
+  <div class="page-heading">
+    <div>
+      <p class="eyebrow">MULTI-BANK WORKSPACE</p>
+      <h1>题库管理</h1>
+      <p class="lede">管理多套独立题库，按当前题库隔离练习进度、错题与模拟考试。</p>
+    </div>
+    <a class="button primary" href="{{ url_for('import_questions') }}">{{ icon('upload') }}导入题目</a>
+  </div>
+
+  <div class="two-column">
+    <section class="panel padded">
+      <div class="section-heading">
+        <h2>全部题库 <span class="quiet small">{{ bank_items|length }} 个</span></h2>
+      </div>
+      <div class="bank-list">
+        {% for b in bank_items %}
+        <article class="bank-item {{ 'active-bank-card' if active_bank and b.id == active_bank.id }}">
+          <div class="bank-item-head">
+            <div>
+              <h3>{{ b.name }} {% if active_bank and b.id == active_bank.id %}<span class="pill success">当前使用</span>{% endif %}</h3>
+              {% if b.description %}<p class="muted small">{{ b.description }}</p>{% endif %}
+            </div>
+            <div class="actions">
+              {% if not active_bank or b.id != active_bank.id %}
+              <form method="post" action="{{ url_for('switch_bank') }}">
+                <input type="hidden" name="bank_id" value="{{ b.id }}">
+                <input type="hidden" name="next" value="{{ url_for('questions') }}">
+                <button class="button compact primary">切换</button>
+              </form>
+              {% else %}
+              <a class="button compact" href="{{ url_for('questions') }}">进入题库</a>
+              {% endif %}
+            </div>
+          </div>
+          <div class="bank-meta-row">
+            <span class="pill">{{ b.question_count }} 题</span>
+            <span class="pill">已练 {{ b.answered }} 题</span>
+            <span class="pill">{{ b.categories }} 个章节</span>
+            <span class="pill">{{ b.tag_count }} 个标签</span>
+          </div>
+          <details class="bank-edit-details">
+            <summary class="quiet small">重命名或删除</summary>
+            <form method="post" action="{{ url_for('edit_bank_route', bank_id=b.id) }}" class="bank-inline-form">
+              <input name="name" value="{{ b.name }}" required placeholder="题库名称" aria-label="题库名称">
+              <input name="description" value="{{ b.description }}" placeholder="简介（可选）" aria-label="题库简介">
+              <button class="button compact">保存</button>
+            </form>
+            {% if bank_items|length > 1 %}
+            <form method="post" action="{{ url_for('delete_bank_route', bank_id=b.id) }}" data-confirm="确定删除题库“{{ b.name }}”及其全部 {{ b.question_count }} 道题目？已有答题历史记录会保留。">
+              <button class="text-button danger small">{{ icon('trash') }}删除这个题库</button>
+            </form>
+            {% endif %}
+          </details>
+        </article>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="panel padded">
+      <p class="eyebrow">NEW BANK</p>
+      <h2>新建题库</h2>
+      <p class="muted roomy">不同科目或版本的题库分开存放，刷题和筛选互不干扰。</p>
+      <form method="post" action="{{ url_for('create_bank_route') }}" class="stack-form">
+        <label>题库名称<input name="name" required placeholder="例如：航线科二 / ATPL 航空知识"></label>
+        <label>题库说明 <span class="muted small">可选</span><textarea name="description" rows="3" placeholder="记录题库来源、适用科目或版本信息"></textarea></label>
+        <div class="form-bottom">
+          <span class="muted small">创建后自动切换到新题库。</span>
+          <button class="button primary">{{ icon('plus') }}创建题库</button>
+        </div>
+      </form>
+    </section>
+  </div>
+</section>
+{% endblock %}

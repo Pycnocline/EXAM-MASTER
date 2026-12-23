@@ -126,3 +126,66 @@ if (exam) {
     setInterval(tick, 1000);
   }
 }
+
+// Multi-bank switcher auto-submit
+document.querySelectorAll('[data-auto-submit]').forEach(el => {
+  el.addEventListener('change', () => el.form?.requestSubmit());
+});
+
+// Import page target bank mode toggle
+const importMode = document.querySelector('#import-target-mode');
+function updateImportMode() {
+  if (!importMode) return;
+  const isNew = importMode.value === 'new';
+  const existingEl = document.querySelector('#import-existing-bank');
+  const newNameEl = document.querySelector('#import-new-bank-name');
+  const newDescEl = document.querySelector('#import-new-bank-desc');
+  if (existingEl) existingEl.hidden = isNew;
+  if (newNameEl) newNameEl.hidden = !isNew;
+  if (newDescEl) newDescEl.hidden = !isNew;
+}
+importMode?.addEventListener('change', updateImportMode);
+updateImportMode();
+
+// Bilingual translation toggle (persisted in localStorage, shortcut: T)
+const translateButtons = document.querySelectorAll('[data-toggle-translate]');
+const translateNodes = document.querySelectorAll('[data-translate]');
+if (translateButtons.length && translateNodes.length) {
+  const STORAGE_KEY = 'exam_master_show_translate';
+  let showTranslate = false;
+  try { showTranslate = localStorage.getItem(STORAGE_KEY) === '1'; } catch { /* ignore */ }
+  function applyTranslate(visible) {
+    showTranslate = visible;
+    translateNodes.forEach(node => { node.hidden = !visible; });
+    translateButtons.forEach(btn => {
+      btn.setAttribute('aria-pressed', String(visible));
+      btn.classList.toggle('active', visible);
+      btn.textContent = visible ? '隐藏翻译' : '显示翻译';
+    });
+    try { localStorage.setItem(STORAGE_KEY, visible ? '1' : '0'); } catch { /* ignore */ }
+  }
+  applyTranslate(showTranslate);
+  translateButtons.forEach(btn => btn.addEventListener('click', () => applyTranslate(!showTranslate)));
+  document.addEventListener('keydown', event => {
+    if ((event.key === 't' || event.key === 'T') && !event.ctrlKey && !event.metaKey && !event.altKey && !event.target.matches('input,textarea,select')) {
+      event.preventDefault();
+      applyTranslate(!showTranslate);
+    }
+  });
+}
+
+// Image zoom lightbox
+const lightbox = document.querySelector('#image-lightbox');
+const lightboxImg = document.querySelector('#lightbox-img');
+if (lightbox && lightboxImg) {
+  document.querySelectorAll('[data-zoom-src]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      lightboxImg.src = btn.dataset.zoomSrc;
+      lightbox.showModal();
+    });
+  });
+  lightbox.querySelector('[data-close-lightbox]')?.addEventListener('click', () => lightbox.close());
+  lightbox.addEventListener('click', event => {
+    if (event.target === lightbox) lightbox.close();
+  });
+}

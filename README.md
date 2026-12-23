@@ -168,3 +168,56 @@ venv/bin/python -m unittest discover -s tests -v
 ## 许可证
 
 [MIT License](LICENSE) · Copyright © 2024 Shayne Chen
+
+---
+
+## 多题库、双语翻译、多标签与标准 JSON 格式
+
+- **多题库隔离**：在侧边栏切换题库，或在「题库管理」(`/banks`) 创建、重命名、删除多个独立题库；练习进度、统计、错题、收藏与模考按 **当前题库 + 当前用户** 隔离。
+- **多维筛选**：支持按 **章节（category）+ 任意标签（tag）+ 考点（exam_point）+ 题型 + 关键词（同时匹配英文题干与中文翻译）** 组合筛选，并可直接按筛选结果开始练习或组卷。
+- **双语翻译与配图**：支持题干/选项中文翻译（练习与考试页右上角一键切换或按 `T` 键），题干与解析图片兼容外链 URL 及 `data:image/...;base64,...` 内嵌图片（支持点击放大预览），解析区支持展示「名师点拨」。
+- **标准 JSON 导入与清洗**：
+  - Web 导入页（`/questions/import`）支持 **标准 JSON**、**飞智易等原始 JSON（自动清洗）** 及原有 **CSV**，可在导入时直接新建或指定目标题库。
+  - 独立清洗脚本（外链版和内嵌图片版通用，支持可选 `--embed-images` 将外链图片离线转 base64）：
+    ```bash
+    python3 tools/clean_feizhiyi_json.py raw.json -o cleaned.json --bank-name "航线科二"
+    ```
+
+### 标准 JSON 结构示例
+
+```json
+{
+  "bank": {
+    "name": "航线科二",
+    "description": "民航航线运输驾驶员执照科目二"
+  },
+  "questions": [
+    {
+      "id": "101351",
+      "code": "T094Y6WV",
+      "qtype": "单选题",
+      "category": "飞机一般知识",
+      "exam_point": "2.1.1(飞机机体结构)",
+      "tags": ["坑过师兄的题", "变形题"],
+      "difficulty": "无",
+      "stem": "Composite material is applied largely among aircraft manufacture...",
+      "stem_translate": "复合材料（ ），被广泛应用于飞机制造",
+      "stem_images": [],
+      "options": { "A": "...", "B": "...", "C": "..." },
+      "options_translate": { "A": "...", "B": "...", "C": "..." },
+      "answer": "C",
+      "explanation": "解析内容...",
+      "explanation_images": [],
+      "teacher_guidance": ""
+    }
+  ]
+}
+```
+
+### Docker 部署（VPS）
+
+```bash
+SECRET_KEY=$(openssl rand -hex 24) docker compose up -d --build
+```
+
+SQLite 数据库持久化保存在 `./data/database.db`，默认监听 `32220` 端口。

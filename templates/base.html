@@ -15,10 +15,19 @@
   <button class="nav-scrim" id="nav-scrim" aria-label="关闭导航" hidden></button>
   <aside class="sidebar" id="sidebar">
     <a href="{{ url_for('questions') }}" class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>EXAM<span class="brand-second">MASTER</span></span></a>
+    {% if banks %}
+    <form class="bank-switcher" method="post" action="{{ url_for('switch_bank') }}">
+      <input type="hidden" name="next" value="{{ request.path if request.endpoint in ('index','statistics','questions','favorites','wrong','modes','banks') else url_for('questions') }}">
+      <label class="sr-only" for="active-bank-select">当前题库</label>
+      <select id="active-bank-select" name="bank_id" aria-label="切换题库" data-auto-submit>
+        {% for b in banks %}<option value="{{ b.id }}" {% if active_bank and b.id == active_bank.id %}selected{% endif %}>{{ b.name }} ({{ b.question_count }})</option>{% endfor %}
+      </select>
+    </form>
+    {% endif %}
     <span class="nav-label">学习工作台</span>
     <nav class="nav-list" aria-label="主导航">
-      {% for endpoint, label, glyph in [('index','概览','grid'),('questions','题库','book'),('modes','专注练习与考试','pen'),('history','学习记录','history'),('statistics','学习统计','grid')] %}
-      <a href="{{ url_for(endpoint) }}" class="{{ 'active' if request.endpoint == endpoint }}" {% if request.endpoint == endpoint %}aria-current="page"{% endif %}>{{ icon(glyph) }}{{ label }}{% if endpoint == 'questions' %}<span class="nav-count">{{ bank_total }}</span>{% endif %}</a>
+      {% for endpoint, label, glyph in [('index','概览','grid'),('questions','题库','book'),('banks','题库管理','upload'),('modes','专注练习与考试','pen'),('history','学习记录','history'),('statistics','学习统计','grid')] %}
+      <a href="{{ url_for(endpoint) }}" class="{{ 'active' if request.endpoint == endpoint }}" {% if request.endpoint == endpoint %}aria-current="page"{% endif %}>{{ icon(glyph) }}{{ label }}{% if endpoint == 'questions' %}<span class="nav-count">{{ bank_total }}</span>{% elif endpoint == 'banks' %}<span class="nav-count">{{ banks|length }}</span>{% endif %}</a>
       {% endfor %}
     </nav>
     <span class="nav-label second-label">我的收集</span>
@@ -26,19 +35,23 @@
       <a href="{{ url_for('favorites') }}" class="{{ 'active' if request.endpoint == 'favorites' }}">{{ icon('star') }}我的收藏</a>
       <a href="{{ url_for('wrong') }}" class="{{ 'active' if request.endpoint == 'wrong' }}">{{ icon('book') }}错题集</a>
     </nav>
-    <nav class="nav-list mobile-only mobile-tools" aria-label="页面工具">{% block mobile_tools %}<a href="{{ url_for('edit_question') }}">{{ icon('plus') }}添加题目</a><a href="{{ url_for('import_questions') }}">{{ icon('upload') }}导入 CSV</a>{% endblock %}</nav>
+    <nav class="nav-list mobile-only mobile-tools" aria-label="页面工具">{% block mobile_tools %}<a href="{{ url_for('edit_question') }}">{{ icon('plus') }}添加题目</a><a href="{{ url_for('import_questions') }}">{{ icon('upload') }}导入题库</a>{% endblock %}</nav>
     <div class="sidebar-note"><span class="tiny-label">ONE QUESTION AT A TIME</span><p>每一道题，<br>都是理解的下一步。</p><span class="fine-rule"></span><small>保持专注，慢慢积累。</small></div>
     <a class="account" href="{{ url_for('logout') }}" aria-label="退出登录"><span class="avatar">{{ g.user.username[0] }}</span><span><strong>{{ g.user.username }}</strong><small>退出登录</small></span>{{ icon('logout') }}</a>
     <button class="button mobile-only" type="button" data-menu aria-controls="sidebar" aria-expanded="false">收起菜单</button>
   </aside>
   {% endif %}
   <div class="{{ 'workspace' if g.user else 'auth-workspace' }}">
-    {% if g.user %}<header class="topbar"><div class="topbar-left"><span class="breadcrumb">我的学习空间<span>/</span><strong>{{ self.title() }}</strong></span></div><span class="quiet small">{{ today }}</span></header>{% endif %}
+    {% if g.user %}<header class="topbar"><div class="topbar-left"><span class="breadcrumb">{{ active_bank.name if active_bank else '我的学习空间' }}<span>/</span><strong>{{ self.title() }}</strong></span></div><span class="quiet small">{{ today }}</span></header>{% endif %}
     <main id="main" tabindex="-1">
       {% for category, message in get_flashed_messages(with_categories=true) %}<div class="notice {{ category }}" role="status">{{ message }}</div>{% endfor %}
       {% block content %}{% endblock %}
     </main>
     {% if g.user %}{% block mobile_nav %}<nav class="mobile-dock mobile-nav" aria-label="快捷导航">{% for endpoint, label, glyph in [('questions','题库','book'),('modes','练习','pen'),('wrong','错题','history')] %}<a href="{{ url_for(endpoint) }}" {% if request.endpoint == endpoint %}aria-current="page"{% endif %}>{{ icon(glyph) }}<span>{{ label }}</span></a>{% endfor %}<button type="button" data-menu aria-label="更多功能" aria-controls="sidebar" aria-expanded="false">{{ icon('menu') }}<span>更多</span></button></nav>{% endblock %}{% endif %}
   </div>
+  <dialog class="image-lightbox" id="image-lightbox" aria-label="图片预览">
+    <button type="button" class="button compact lightbox-close" data-close-lightbox>关闭</button>
+    <img id="lightbox-img" src="" alt="题目大图预览">
+  </dialog>
 </body>
 </html>
