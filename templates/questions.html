@@ -80,7 +80,7 @@
       <td><div class="actions row-actions"><a class="icon-button" href="{{ url_for('edit_question',qid=q.id) }}" aria-label="编辑题目 {{ q.id }}" title="编辑">{{ icon('pen') }}</a><form method="post" action="{{ url_for('unfavorite' if q.favorite else 'favorite',qid=q.id) }}"><input type="hidden" name="next" value="{{ request.full_path }}"><button class="icon-button {{ 'saved' if q.favorite }}" aria-label="{{ '取消收藏' if q.favorite else '收藏' }}题目 {{ q.id }}" title="{{ '取消收藏' if q.favorite else '收藏' }}">{{ icon('star') }}</button></form></div></td>
     </tr>{% endfor %}
     </tbody></table></div>{{ pagination(page,pages,total,secondary_filters) }}
-    {% else %}<div class="empty-state">{{ icon('search') }}<h3>{{ '还没有收藏的题目' if scope == 'favorites' else '暂时没有错题' if scope == 'wrong' else '没有找到相关题目' }}</h3><p>换个筛选条件，或切换左侧「全部 / 必做 / 基础」层级试试。</p><a class="button" href="{{ url_for(request.endpoint) }}">清空筛选</a></div>{% endif %}
+    {% else %}<div class="empty-state">{{ icon('search') }}<h3>{{ '还没有收藏的题目' if scope == 'favorites' else '暂时没有错题' if scope == 'wrong' else '没有找到相关题目' }}</h3><p>换个筛选条件，或在左上角题库下拉框切换题库或层级试试。</p><a class="button" href="{{ url_for(request.endpoint) }}">清空筛选</a></div>{% endif %}
   </section>
 </section>
 {% endblock %}

@@ -42,6 +42,11 @@ _EXAM_MIGRATIONS = [
     ('bank_id', f'INTEGER NOT NULL DEFAULT {DEFAULT_BANK_ID}'),
 ]
 
+_USER_MIGRATIONS = [
+    ('active_bank_id', 'INTEGER'),
+    ('active_bank_category', "TEXT NOT NULL DEFAULT ''"),
+]
+
 
 def get_db():
     if 'db' not in g:
@@ -97,6 +102,11 @@ def init_db():
     for column, ddl in _EXAM_MIGRATIONS:
         if column not in existing_exam_cols:
             conn.execute(f'ALTER TABLE exam_sessions ADD COLUMN {column} {ddl}')
+
+    existing_user_cols = {row['name'] for row in query('PRAGMA table_info(users)')}
+    for column, ddl in _USER_MIGRATIONS:
+        if column not in existing_user_cols:
+            conn.execute(f'ALTER TABLE users ADD COLUMN {column} {ddl}')
 
     conn.execute(
         'INSERT OR IGNORE INTO banks (id, name, description) VALUES (?, ?, ?)',
@@ -174,6 +184,15 @@ def delete_bank(bank_id):
         conn.execute('DELETE FROM user_bank_progress WHERE bank_id=?', (bank_id,))
         conn.execute('DELETE FROM user_scope_progress WHERE bank_id=?', (bank_id,))
         conn.execute('DELETE FROM banks WHERE id=?', (bank_id,))
+
+
+def set_user_active_scope(user_id, bank_id, bank_category=''):
+    bc = str(bank_category or '').strip()
+    with get_db() as conn:
+        conn.execute(
+            'UPDATE users SET active_bank_id=?, active_bank_category=? WHERE id=?',
+            (int(bank_id), bc, int(user_id)),
+        )
 
 
 def get_seq_qid(user_id, bank_id, bank_category=''):

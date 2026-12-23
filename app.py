@@ -13,7 +13,7 @@ from db import (
     close_db, create_bank, delete_bank, export_csv, export_json,
     get_bank, get_db, get_seq_qid, grade, import_csv, import_json,
     init_db, list_banks, parse_question, query, question,
-    set_seq_qid, unpack, update_bank,
+    set_seq_qid, set_user_active_scope, unpack, update_bank,
 )
 
 ROOT = Path(__file__).resolve().parent
@@ -30,7 +30,48 @@ with app.app_context():
     init_db()
 
 
+def all_bank_category_options():
+    rows = query(
+        'SELECT bank_id, bank_category AS name, COUNT(*) AS n FROM questions '
+        'WHERE bank_category IS NOT NULL AND bank_category!="" GROUP BY bank_id, bank_category'
+    )
+    order = {'必做题': 0, '基础题': 1}
+    grouped = {}
+    for r in rows:
+        grouped.setdefault(r['bank_id'], []).append({'name': r['name'], 'count': r['n']})
+    for items in grouped.values():
+        items.sort(key=lambda item: (order.get(item['name'], 99), item['name']))
+    return grouped
+
+
+def bank_category_options(bank_id):
+    return all_bank_category_options().get(bank_id, [])
+
+
+def apply_active_scope(bank_id, bank_category=''):
+    bank = get_bank(bank_id)
+    if not bank:
+        return None, ''
+    bc = str(bank_category or '').strip()
+    valid = {item['name'] for item in bank_category_options(bank['id'])}
+    valid_bc = bc if bc in valid else ''
+    if getattr(g, 'user', None):
+        set_user_active_scope(g.user['id'], bank['id'], valid_bc)
+        g.user['active_bank_id'] = bank['id']
+        g.user['active_bank_category'] = valid_bc
+    session['bank_id'] = bank['id']
+    session['bank_category'] = valid_bc
+    g.bank = bank
+    g.bank_category = valid_bc
+    return bank, valid_bc
+
+
 def current_bank():
+    user = getattr(g, 'user', None)
+    if user and user.get('active_bank_id'):
+        bank = get_bank(user['active_bank_id'])
+        if bank:
+            return bank
     bank_id = session.get('bank_id')
     if bank_id:
         bank = get_bank(bank_id)
@@ -43,27 +84,19 @@ def current_bank():
     return banks[0] if banks else {'id': DEFAULT_BANK_ID, 'name': '默认题库', 'description': ''}
 
 
-def bank_category_options(bank_id):
-    rows = query(
-        'SELECT bank_category AS name, COUNT(*) AS n FROM questions '
-        'WHERE bank_id=? AND bank_category IS NOT NULL AND bank_category!="" GROUP BY bank_category',
-        (bank_id,),
-    )
-    order = {'必做题': 0, '基础题': 1}
-    items = [{'name': r['name'], 'count': r['n']} for r in rows]
-    items.sort(key=lambda item: (order.get(item['name'], 99), item['name']))
-    return items
-
-
 def current_bank_category(bank_id=None):
     target_bank_id = bank_id if bank_id is not None else current_bank()['id']
-    bc = str(session.get('bank_category') or '').strip()
+    user = getattr(g, 'user', None)
+    bc = ''
+    if user and user.get('active_bank_id') is not None:
+        if user['active_bank_id'] == target_bank_id:
+            bc = str(user.get('active_bank_category') or '').strip()
+    elif session.get('bank_id') in (None, target_bank_id):
+        bc = str(session.get('bank_category') or '').strip()
     if not bc:
         return ''
     valid = {item['name'] for item in bank_category_options(target_bank_id)}
-    if bc in valid:
-        return bc
-    return ''
+    return bc if bc in valid else ''
 
 
 @app.before_request
@@ -76,6 +109,15 @@ def current_user():
         g.bank_category = current_bank_category(g.bank['id'])
 
 
+@app.after_request
+def add_no_cache_headers(response):
+    if request.endpoint != 'static':
+        response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+        response.headers['Pragma'] = 'no-cache'
+        response.headers['Expires'] = '0'
+    return response
+
+
 @app.context_processor
 def shared_context():
     if not getattr(g, 'user', None):
@@ -84,7 +126,11 @@ def shared_context():
                     active_bc='', bc_options=[], active_seq_qid=None)
     bank = getattr(g, 'bank', None) or current_bank()
     active_bc = getattr(g, 'bank_category', '')
-    bc_options = bank_category_options(bank['id'])
+    bc_map = all_bank_category_options()
+    all_banks = list_banks()
+    for b in all_banks:
+        b['bc_options'] = bc_map.get(b['id'], [])
+    bc_options = bc_map.get(bank['id'], [])
     bank_total_all = query('SELECT COUNT(*) AS n FROM questions WHERE bank_id=?', (bank['id'],), one=True)['n']
     if active_bc:
         count_rows = query(
@@ -101,7 +147,7 @@ def shared_context():
         type_counts={key: counts[key] for key in TYPES if key in counts},
         bank_total=sum(counts.values()),
         bank_total_all=bank_total_all,
-        banks=list_banks(),
+        banks=all_banks,
         active_bank=bank,
         active_bc=active_bc,
         bc_options=bc_options,
@@ -150,8 +196,10 @@ def logout():
 @app.get('/banks')
 def banks():
     uid = g.user['id']
+    bc_map = all_bank_category_options()
     items = []
     for bank in list_banks():
+        bank['bc_options'] = bc_map.get(bank['id'], [])
         answered = query(
             'SELECT COUNT(DISTINCT h.question_id) AS n FROM history h '
             'JOIN questions q ON q.id=h.question_id WHERE h.user_id=? AND q.bank_id=?',
@@ -175,28 +223,39 @@ def banks():
     return render_template('banks.html', bank_items=items)
 
 
+def _safe_next_url(raw_url):
+    target = (raw_url or '').strip()
+    if not target.startswith('/') or target.startswith('//'):
+        return url_for('questions')
+    return target.split('?', 1)[0]
+
+
 @app.post('/banks/scope')
 def switch_scope():
     bank = current_bank()
     bc = request.form.get('bank_category', '').strip()
-    valid = {item['name'] for item in bank_category_options(bank['id'])}
-    session['bank_category'] = bc if bc in valid else ''
-    next_url = request.form.get('next') or url_for('questions')
-    if not next_url.startswith('/'):
-        next_url = url_for('questions')
-    return redirect(next_url)
+    apply_active_scope(bank['id'], bc)
+    return redirect(_safe_next_url(request.form.get('next')))
 
 
 @app.post('/banks/switch')
 def switch_bank():
-    bank_id = request.form.get('bank_id', type=int)
-    bank = get_bank(bank_id) if bank_id else None
+    bank_scope = request.form.get('bank_scope', '').strip()
+    if bank_scope:
+        parts = bank_scope.split('|', 1)
+        try:
+            bank_id = int(parts[0])
+        except ValueError:
+            bank_id = None
+        bc = parts[1].strip() if len(parts) > 1 else ''
+    else:
+        bank_id = request.form.get('bank_id', type=int)
+        bc = request.form.get('bank_category', '').strip()
+    bank, _ = apply_active_scope(bank_id, bc) if bank_id else (None, '')
     if not bank:
         flash('未找到目标题库。', 'error')
         return redirect(url_for('banks'))
-    session['bank_id'] = bank['id']
-    target = request.form.get('next') or url_for('questions')
-    return redirect(target)
+    return redirect(_safe_next_url(request.form.get('next')))
 
 
 @app.post('/banks/create')
@@ -205,7 +264,7 @@ def create_bank_route():
     description = request.form.get('description', '').strip()
     try:
         bank = create_bank(name, description)
-        session['bank_id'] = bank['id']
+        apply_active_scope(bank['id'], '')
         flash(f'已创建并切换到题库“{bank["name"]}”。', 'success')
     except ValueError as exc:
         flash(str(exc), 'error')
@@ -231,9 +290,9 @@ def delete_bank_route(bank_id):
         abort(404)
     try:
         delete_bank(bank_id)
-        if session.get('bank_id') == bank_id:
+        if current_bank()['id'] == bank_id or session.get('bank_id') == bank_id:
             remaining = list_banks()
-            session['bank_id'] = remaining[0]['id'] if remaining else DEFAULT_BANK_ID
+            apply_active_scope(remaining[0]['id'] if remaining else DEFAULT_BANK_ID, '')
         flash(f'已删除题库“{bank["name"]}”，原有答题记录仍保留。', 'success')
     except ValueError as exc:
         flash(str(exc), 'error')
@@ -470,7 +529,7 @@ def import_questions():
             else:
                 added, updated = import_csv(raw_text, bank_id=target_bank_id)
 
-            session['bank_id'] = target_bank_id
+            apply_active_scope(target_bank_id, '')
             bank_info = get_bank(target_bank_id)
             flash(f'已导入到「{bank_info["name"]}」：新增 {added} 题，更新 {updated} 题。', 'success')
             return redirect(url_for('questions'))
@@ -724,25 +783,19 @@ def bookmark(qid):
 @app.get('/modes')
 def modes():
     bank = current_bank()
-    selected_bc = request.args.get('bank_category', '').strip() or current_bank_category(bank['id'])
-    if selected_bc == 'all':
-        selected_bc = ''
-    if selected_bc:
+    active_bc = current_bank_category(bank['id'])
+    if active_bc:
         total = query(
             'SELECT COUNT(*) AS n FROM questions WHERE bank_id=? AND bank_category=?',
-            (bank['id'], selected_bc),
+            (bank['id'], active_bc),
             one=True,
         )['n']
     else:
         total = query('SELECT COUNT(*) AS n FROM questions WHERE bank_id=?', (bank['id'],), one=True)['n']
-    bc_counts = {item['name']: item['count'] for item in bank_category_options(bank['id'])}
-    bank_total_all = query('SELECT COUNT(*) AS n FROM questions WHERE bank_id=?', (bank['id'],), one=True)['n']
     return render_template(
         'modes.html',
         total=total,
-        bank_total_all=bank_total_all,
-        bc_counts=bc_counts,
-        selected_bc=selected_bc,
+        selected_bc=active_bc,
         choices=choices(bank['id']),
     )
 

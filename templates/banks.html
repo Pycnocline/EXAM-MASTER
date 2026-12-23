@@ -22,7 +22,7 @@
         <article class="bank-item {{ 'active-bank-card' if active_bank and b.id == active_bank.id }}">
           <div class="bank-item-head">
             <div>
-              <h3>{{ b.name }} {% if active_bank and b.id == active_bank.id %}<span class="pill success">当前使用</span>{% endif %}</h3>
+              <h3>{{ b.name }} {% if active_bank and b.id == active_bank.id %}<span class="pill success">当前使用{% if active_bc %} · {{ active_bc }}{% endif %}</span>{% endif %}</h3>
               {% if b.description %}<p class="muted small">{{ b.description }}</p>{% endif %}
             </div>
             <div class="actions">
@@ -43,6 +43,23 @@
             <span class="pill">{{ b.categories }} 个章节</span>
             <span class="pill">{{ b.tag_count }} 个标签</span>
           </div>
+          {% if b.bc_options %}
+          <div class="bank-tier-row" aria-label="选择 {{ b.name }} 的题目层级">
+            <span class="quiet small">直接切换范围：</span>
+            <form method="post" action="{{ url_for('switch_bank') }}">
+              <input type="hidden" name="bank_scope" value="{{ b.id }}|">
+              <input type="hidden" name="next" value="{{ url_for('questions') }}">
+              <button class="button compact {{ 'primary' if active_bank and b.id == active_bank.id and not active_bc }}">全部 ({{ b.question_count }})</button>
+            </form>
+            {% for item in b.bc_options %}
+            <form method="post" action="{{ url_for('switch_bank') }}">
+              <input type="hidden" name="bank_scope" value="{{ b.id }}|{{ item.name }}">
+              <input type="hidden" name="next" value="{{ url_for('questions') }}">
+              <button class="button compact {{ 'primary' if active_bank and b.id == active_bank.id and active_bc == item.name }}">{{ item.name }} ({{ item.count }})</button>
+            </form>
+            {% endfor %}
+          </div>
+          {% endif %}
           <details class="bank-edit-details">
             <summary class="quiet small">重命名或删除</summary>
             <form method="post" action="{{ url_for('edit_bank_route', bank_id=b.id) }}" class="bank-inline-form">

@@ -441,14 +441,8 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 22px 0; }
 .question-table th:nth-child(4) { width: 120px; }
 .question-table th:nth-child(5) { width: 130px; }
 
-/* Sidebar global scope switcher (全部 / 必做 / 基础) */
-.scope-switcher { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin-top: 10px; padding: 3px; border-radius: 8px; background: color-mix(in oklch, var(--fg) 5%, transparent); }
-.scope-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 6px 4px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 11px; font-weight: 500; cursor: pointer; line-height: 1.2; transition: background .15s, color .15s; }
-.scope-btn span { font-size: 10px; opacity: .78; font-variant-numeric: tabular-nums; }
-.scope-btn:hover { color: var(--fg); background: color-mix(in oklch, var(--surface) 60%, transparent); }
-.scope-btn.active { background: var(--surface); color: var(--fg); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
-.scope-btn.active.is-req { color: var(--danger, #b71c1c); }
-.scope-btn.active.is-basic { color: var(--ok, #1b6b43); }
+/* Bank card sub-tier switcher */
+.bank-tier-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 4px; }
 
 /* Quick filter chips bar */
 .filters-v2 { display: grid; gap: 10px; }

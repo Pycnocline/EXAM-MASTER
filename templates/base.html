@@ -18,19 +18,21 @@
     {% if banks %}
     <form class="bank-switcher" method="post" action="{{ url_for('switch_bank') }}">
       <input type="hidden" name="next" value="{{ request.path if request.endpoint in ('index','statistics','questions','favorites','wrong','modes','banks') else url_for('questions') }}">
-      <label class="sr-only" for="active-bank-select">当前题库</label>
-      <select id="active-bank-select" name="bank_id" aria-label="切换题库" data-auto-submit>
-        {% for b in banks %}<option value="{{ b.id }}" {% if active_bank and b.id == active_bank.id %}selected{% endif %}>{{ b.name }} ({{ b.question_count }})</option>{% endfor %}
+      <label class="sr-only" for="active-bank-select">当前题库与层级</label>
+      <select id="active-bank-select" name="bank_scope" aria-label="切换题库与层级" data-auto-submit>
+        {% for b in banks %}
+          {% if b.bc_options %}
+          <optgroup label="{{ b.name }}（{{ b.question_count }}题）">
+            <option value="{{ b.id }}|" {% if active_bank and b.id == active_bank.id and not active_bc %}selected{% endif %}>{{ b.name }} · 全部 ({{ b.question_count }})</option>
+            {% for item in b.bc_options %}
+            <option value="{{ b.id }}|{{ item.name }}" {% if active_bank and b.id == active_bank.id and active_bc == item.name %}selected{% endif %}>{{ b.name }} · {{ item.name }} ({{ item.count }})</option>
+            {% endfor %}
+          </optgroup>
+          {% else %}
+          <option value="{{ b.id }}|" {% if active_bank and b.id == active_bank.id %}selected{% endif %}>{{ b.name }} ({{ b.question_count }})</option>
+          {% endif %}
+        {% endfor %}
       </select>
-    </form>
-    {% endif %}
-    {% if bc_options %}
-    <form class="scope-switcher" method="post" action="{{ url_for('switch_scope') }}" aria-label="切换题目层级">
-      <input type="hidden" name="next" value="{{ request.path if request.endpoint in ('index','statistics','questions','favorites','wrong','modes','banks') else url_for('questions') }}">
-      <button type="submit" name="bank_category" value="" class="scope-btn {{ 'active' if not active_bc }}" title="全部题目（{{ bank_total_all }}题）">全部<span>{{ bank_total_all }}</span></button>
-      {% for item in bc_options %}
-      <button type="submit" name="bank_category" value="{{ item.name }}" class="scope-btn {{ 'active' if active_bc == item.name }} {{ 'is-req' if item.name == '必做题' else 'is-basic' }}" title="{{ item.name }}（{{ item.count }}题）">{{ item.name|replace('题','') }}<span>{{ item.count }}</span></button>
-      {% endfor %}
     </form>
     {% endif %}
     <span class="nav-label">学习工作台</span>

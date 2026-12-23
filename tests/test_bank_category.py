@@ -93,21 +93,12 @@ class BankCategoryTests(unittest.TestCase):
         self.assertIn('Basic Q1?', html_bas)
         self.assertNotIn('Required Q1?', html_bas)
 
-        resp_modes = self.client.get('/modes?bank_category=必做题')
-        html_modes = resp_modes.get_data(as_text=True)
-        self.assertIn('必做题（1）', html_modes)
-        self.assertIn('基础题（1）', html_modes)
-
         resp_exam = self.client.post('/start_exam', data={'mode': 'exam', 'question_count': 10, 'bank_category': '必做题'}, follow_redirects=True)
         html_exam = resp_exam.get_data(as_text=True)
         self.assertIn('Required Q1?', html_exam)
         self.assertNotIn('Basic Q1?', html_exam)
 
-
-if __name__ == '__main__':
-    unittest.main()
-
-    def test_global_scope_switcher_persistence_and_status_filter(self):
+    def test_atomic_bank_scope_persistence_no_cache_and_hierarchy(self):
         raw_payload = [
             {
                 'id': 2001, 'section_name': '飞机一般知识', 'bank_category': '必做题', 'type': 1,
@@ -127,22 +118,41 @@ if __name__ == '__main__':
         with exam_app.app.app_context():
             bank = db.create_bank('全局切换测试', 'desc')
             db.import_json(json.dumps(raw_payload, ensure_ascii=False), bank_id=bank['id'])
-        self.client.post('/banks/switch', data={'bank_id': bank['id']})
-        self.client.post('/banks/scope', data={'bank_category': '必做题', 'next': '/questions'})
 
-        # Questions, practice, and index should all stay in 必做题 automatically
-        q_html = self.client.get('/questions').get_data(as_text=True)
-        self.assertIn('Req Alpha', q_html)
-        self.assertNotIn('Basic Beta', q_html)
+        # Single atomic POST switches bank + tier immediately (1-click)
+        sw = self.client.post('/banks/switch', data={'bank_scope': f"{bank['id']}|必做题", 'next': '/questions'}, follow_redirects=True)
+        self.assertIn('no-store', sw.headers.get('Cache-Control', ''))
+        sw_html = sw.get_data(as_text=True)
+        self.assertIn('Req Alpha', sw_html)
+        self.assertNotIn('Basic Beta', sw_html)
+        self.assertNotIn('scope-switcher', sw_html)
+        self.assertIn(f'value="{bank["id"]}|必做题" selected', sw_html)
+
+        # Persists in SQLite across /modes, /practice/sequential, /banks, and /
+        modes_html = self.client.get('/modes').get_data(as_text=True)
+        self.assertIn('全局切换测试 · 必做题（共 1 题）', modes_html)
+        self.assertNotIn('scope-bar', modes_html)
 
         p_resp = self.client.get('/practice/sequential', follow_redirects=True)
         p_html = p_resp.get_data(as_text=True)
         self.assertIn('Req Alpha', p_html)
         self.assertNotIn('Basic Beta', p_html)
 
-        # Answer Req Alpha, then verify status=unanswered vs status=answered
+        # Answer Req Alpha, then verify status=unanswered vs status=answered and no jump-back
         self.client.post(p_resp.request.full_path, data={'answer': 'A'})
         unans_html = self.client.get('/questions?status=unanswered').get_data(as_text=True)
         self.assertNotIn('Req Alpha', unans_html)
+        self.assertNotIn('Basic Beta', unans_html)
         ans_html = self.client.get('/questions?status=answered').get_data(as_text=True)
         self.assertIn('Req Alpha', ans_html)
+        self.assertNotIn('Basic Beta', ans_html)
+
+        # Switch to 全部 atomically -> both questions appear and stay
+        all_resp = self.client.post('/banks/switch', data={'bank_scope': f"{bank['id']}|", 'next': '/questions'}, follow_redirects=True)
+        all_html = all_resp.get_data(as_text=True)
+        self.assertIn('Req Alpha', all_html)
+        self.assertIn('Basic Beta', all_html)
+
+
+if __name__ == '__main__':
+    unittest.main()
