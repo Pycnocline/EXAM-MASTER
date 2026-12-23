@@ -36,7 +36,6 @@
       <a href="{{ url_for('wrong') }}" class="{{ 'active' if request.endpoint == 'wrong' }}">{{ icon('book') }}错题集</a>
     </nav>
     <nav class="nav-list mobile-only mobile-tools" aria-label="页面工具">{% block mobile_tools %}<a href="{{ url_for('edit_question') }}">{{ icon('plus') }}添加题目</a><a href="{{ url_for('import_questions') }}">{{ icon('upload') }}导入题库</a>{% endblock %}</nav>
-    <div class="sidebar-note"><span class="tiny-label">ONE QUESTION AT A TIME</span><p>每一道题，<br>都是理解的下一步。</p><span class="fine-rule"></span><small>保持专注，慢慢积累。</small></div>
     <a class="account" href="{{ url_for('logout') }}" aria-label="退出登录"><span class="avatar">{{ g.user.username[0] }}</span><span><strong>{{ g.user.username }}</strong><small>退出登录</small></span>{{ icon('logout') }}</a>
     <button class="button mobile-only" type="button" data-menu aria-controls="sidebar" aria-expanded="false">收起菜单</button>
   </aside>
