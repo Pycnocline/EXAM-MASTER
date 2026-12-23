@@ -3,11 +3,11 @@
 {% block title %}专注练习与考试{% endblock %}
 {% block content %}
 <section class="page">
-  <div class="page-heading"><div><p class="eyebrow">FOCUS & UNDERSTAND · {{ active_bank.name if active_bank else '默认题库' }}</p><h1>今天，怎么练？</h1><p class="lede">给自己一段不被打扰的时间，可按章节、标签与考点精准抽题。</p></div><a class="button" href="{{ url_for('banks') }}">切换题库</a></div>
+  <div class="page-heading"><div><p class="eyebrow">FOCUS & UNDERSTAND · {{ active_bank.name if active_bank else '默认题库' }}{% if active_bc %} · {{ active_bc }}{% endif %}</p><h1>今天，怎么练？</h1><p class="lede">给自己一段不被打扰的时间，可按章节、标签与考点精准抽题。</p></div><a class="button" href="{{ url_for('banks') }}">切换题库</a></div>
   {% if choices.bank_category %}
   <div class="scope-bar" aria-label="快速切换练习范围">
     <span class="quiet small">练习范围：</span>
-    <a class="pill {{ 'scope-active' if not selected_bc }}" href="{{ url_for('modes') }}">全部题目（{{ bank_total }}）</a>
+    <a class="pill {{ 'scope-active' if not selected_bc }}" href="{{ url_for('modes', bank_category='all') }}">全部题目（{{ bank_total_all }}）</a>
     {% for bc in choices.bank_category %}
     <a class="pill {{ 'scope-active' if selected_bc == bc else ('meta-required' if bc == '必做题' else 'meta-basic') }}" href="{{ url_for('modes', bank_category=bc) }}">{{ bc }}（{{ bc_counts.get(bc, 0) }}）</a>
     {% endfor %}

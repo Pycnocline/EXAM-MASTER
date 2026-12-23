@@ -4,53 +4,83 @@
 {% block mobile_tools %}<a href="{{ url_for('edit_question') }}">{{ icon('plus') }}添加题目</a><a href="{{ url_for('import_questions') }}">{{ icon('upload') }}导入题库</a><a href="{{ url_for('export_questions', scope=scope, format='json', **filters) }}">{{ icon('download') }}导出 JSON</a><a href="{{ url_for('export_questions', scope=scope, **filters) }}">{{ icon('download') }}导出 CSV</a>{% endblock %}
 {% block content %}
 <section class="page library-page">
-  <div class="page-heading"><div><p class="eyebrow">QUESTION LIBRARY · {{ active_bank.name if active_bank else '默认题库' }}</p><h1>{{ self.title() }}</h1><p class="lede">让每一道题，都成为你的知识储备。</p></div>{% if scope == 'all' %}<div class="actions desktop-only"><a class="button" href="{{ url_for('banks') }}">切换 / 管理题库</a><a class="button primary" href="{{ url_for('edit_question') }}">{{ icon('plus') }}添加题目</a></div>{% else %}<a class="button primary" href="{{ url_for('practice', mode=scope, **filters) }}">开始复习 {{ icon('arrow') }}</a>{% endif %}</div>
-  <details class="bank-summary" data-mobile-collapse open><summary>{{ bank_total }} 道题 · 题库概况</summary><div class="bank-intro">
-    <section class="inventory panel"><div class="inventory-main"><span class="label">{{ active_bank.name if active_bank else '我的题库' }}</span><div class="big-number">{{ bank_total }}<span>题</span></div><span class="quiet">{{ active_bank.description or '知识，一点点积累' }}</span></div><div class="inventory-breakdown">{% for type, count in type_counts.items() %}<div><span class="type-dot {{ 'light' if loop.index is even }}"></span><span>{{ type }}</span><strong>{{ count }}</strong></div>{% endfor %}<div class="inventory-foot">单选 · 多选 · 判断 · 填空</div></div></section>
-    <section class="quick-practice panel"><span class="label">把知识练熟</span><h2>按当前筛选开练</h2><p>支持按章节、标签、考点组合筛选后直接刷题。</p><div class="actions"><a class="text-button" href="{{ url_for('practice', mode='random', **filters) }}">随机练习 {{ icon('arrow') }}</a><a class="text-button" href="{{ url_for('practice', mode='sequential', **filters) }}">顺序练习 {{ icon('arrow') }}</a></div></section>
-  </div></details>
+  <div class="page-heading"><div><p class="eyebrow">QUESTION LIBRARY · {{ active_bank.name if active_bank else '默认题库' }}{% if active_bc %} · {{ active_bc }}{% endif %}</p><h1>{{ self.title() }}</h1><p class="lede">点选下方章节、标签或做题状态即可即时筛选，并直接按筛选结果开刷。</p></div>{% if scope == 'all' %}<div class="actions desktop-only"><a class="button" href="{{ url_for('banks') }}">切换 / 管理题库</a><a class="button primary" href="{{ url_for('edit_question') }}">{{ icon('plus') }}添加题目</a></div>{% else %}<a class="button primary" href="{{ url_for('practice', mode=scope, **secondary_filters) }}">开始复习 {{ icon('arrow') }}</a>{% endif %}</div>
   <section class="library panel">
-    <div class="library-top"><nav class="tabs" aria-label="题目集合">{% for key, endpoint, label in [('all','questions','全部题目'),('favorites','favorites','我的收藏'),('wrong','wrong','错题集')] %}<a class="tab {{ 'active' if key == scope }}" href="{{ url_for(endpoint) }}" {% if key == scope %}aria-current="page"{% endif %}>{{ label }}{% if key == scope %}<span>{{ total }}</span>{% endif %}</a>{% endfor %}</nav><div class="actions csv-actions desktop-only"><a class="button compact" href="{{ url_for('import_questions') }}">{{ icon('upload') }}导入题库</a><a class="button compact" href="{{ url_for('export_questions', scope=scope, format='json', **filters) }}">{{ icon('download') }}导出 JSON</a><a class="button compact" href="{{ url_for('export_questions', scope=scope, **filters) }}">{{ icon('download') }}导出 CSV</a></div></div>
-    <form class="filters" method="get">
-      <label class="search-field">{{ icon('search') }}<input type="search" name="search" value="{{ filters.search }}" placeholder="搜索题干、翻译、考点、标签或题号" aria-label="搜索题目" enterkeyhint="search"><button class="icon-button mobile-only" aria-label="搜索">{{ icon('arrow') }}</button><kbd>/</kbd></label>
-      <details class="filter-details" data-mobile-collapse open><summary>筛选{% if filters.type or filters.category or filters.bank_category or filters.tag or filters.exam_point or filters.difficulty %} · 已设置{% endif %}</summary><div class="filter-fields">
-        {% if choices.bank_category %}
-        <select name="bank_category" aria-label="按必做或基础筛选"><option value="">全部层级</option>{% for value in choices.bank_category %}<option {% if filters.bank_category == value %}selected{% endif %}>{{ value }}</option>{% endfor %}</select>
-        {% endif %}
-        <select name="category" aria-label="按章节分类筛选"><option value="">全部章节</option>{% for value in choices.category %}<option {% if filters.category == value %}selected{% endif %}>{{ value }}</option>{% endfor %}</select>
-        {% if choices.tag %}
-        <select name="tag" aria-label="按标签筛选"><option value="">全部标签</option>{% for value in choices.tag %}<option {% if filters.tag == value %}selected{% endif %}>{{ value }}</option>{% endfor %}</select>
-        {% endif %}
+    <div class="library-top">
+      <nav class="tabs" aria-label="题目集合">{% for key, endpoint, label in [('all','questions','全部题目'),('favorites','favorites','我的收藏'),('wrong','wrong','错题集')] %}<a class="tab {{ 'active' if key == scope }}" href="{{ url_for(endpoint) }}" {% if key == scope %}aria-current="page"{% endif %}>{{ label }}{% if key == scope %}<span>{{ total }}</span>{% endif %}</a>{% endfor %}</nav>
+      <div class="actions csv-actions">
+        <a class="button compact primary" href="{{ url_for('practice', mode='sequential', **secondary_filters) }}">顺序刷这 {{ total }} 题</a>
+        <a class="button compact" href="{{ url_for('practice', mode='random', **secondary_filters) }}">随机刷</a>
+        <a class="button compact desktop-only" href="{{ url_for('import_questions') }}">{{ icon('upload') }}导入</a>
+        <a class="button compact desktop-only" href="{{ url_for('export_questions', scope=scope, format='json', **filters) }}">{{ icon('download') }}导出 JSON</a>
+      </div>
+    </div>
+
+    <form class="filters filters-v2" method="get" id="filter-form">
+      <div class="filter-row-main">
+        <label class="search-field">{{ icon('search') }}<input type="search" name="search" value="{{ filters.search }}" placeholder="搜索题干、翻译、考点、标签或题号（按回车搜索）" aria-label="搜索题目" enterkeyhint="search"><button class="icon-button mobile-only" aria-label="搜索">{{ icon('arrow') }}</button><kbd>/</kbd></label>
         {% if choices.exam_point %}
-        <input name="exam_point" value="{{ filters.exam_point }}" list="filter-exam-point-list" placeholder="考点筛选" aria-label="按考点筛选" class="filter-input">
+        <input name="exam_point" value="{{ filters.exam_point }}" list="filter-exam-point-list" placeholder="按考点筛选" aria-label="按考点筛选" class="filter-input" data-auto-submit>
         <datalist id="filter-exam-point-list">{% for value in choices.exam_point %}<option value="{{ value }}">{% endfor %}</datalist>
         {% endif %}
-        <select name="type" aria-label="按题型筛选"><option value="">全部题型</option>{% for type in types %}<option {% if filters.type == type %}selected{% endif %}>{{ type }}</option>{% endfor %}</select>
-        {% if choices.difficulty|length > 1 or (choices.difficulty|length == 1 and choices.difficulty[0] != '无') %}
-        <select name="difficulty" aria-label="按难度筛选"><option value="">全部难度</option>{% for value in choices.difficulty %}<option {% if filters.difficulty == value %}selected{% endif %}>{{ value }}</option>{% endfor %}</select>
+        {% if type_counts|length > 1 %}
+        <select name="type" aria-label="按题型筛选" data-auto-submit><option value="">全部题型</option>{% for type in types %}<option {% if filters.type == type %}selected{% endif %}>{{ type }}</option>{% endfor %}</select>
         {% endif %}
-        <div class="actions"><button class="button compact">应用筛选</button>{% if filters.values()|select|list %}<a class="icon-button" href="{{ url_for(request.endpoint) }}" aria-label="重置筛选">{{ icon('history') }}</a>{% endif %}</div>
-      </div></details>
+        {% if choices.difficulty|length > 1 or (choices.difficulty|length == 1 and choices.difficulty[0] != '无') %}
+        <select name="difficulty" aria-label="按难度筛选" data-auto-submit><option value="">全部难度</option>{% for value in choices.difficulty %}<option {% if filters.difficulty == value %}selected{% endif %}>{{ value }}</option>{% endfor %}</select>
+        {% endif %}
+        {% if filters.category %}<input type="hidden" name="category" value="{{ filters.category }}">{% endif %}
+        {% if filters.tag %}<input type="hidden" name="tag" value="{{ filters.tag }}">{% endif %}
+        {% if filters.status %}<input type="hidden" name="status" value="{{ filters.status }}">{% endif %}
+        {% if secondary_filters %}<a class="button compact" href="{{ url_for(request.endpoint) }}">清空筛选</a>{% endif %}
+      </div>
+
+      {% if choices.category %}
+      <div class="chip-row" aria-label="按章节快捷筛选">
+        <span class="chip-label">章节</span>
+        <a class="chip {{ 'active' if not filters.category }}" href="{{ url_for(request.endpoint, search=filters.search, tag=filters.tag, exam_point=filters.exam_point, type=filters.type, status=filters.status) }}">全部</a>
+        {% for value in choices.category %}
+        <a class="chip {{ 'active' if filters.category == value }}" href="{{ url_for(request.endpoint, search=filters.search, category='' if filters.category == value else value, tag=filters.tag, exam_point=filters.exam_point, type=filters.type, status=filters.status) }}">{{ value }}</a>
+        {% endfor %}
+      </div>
+      {% endif %}
+
+      <div class="chip-row" aria-label="按标签与做题状态快捷筛选">
+        <span class="chip-label">状态</span>
+        {% for st_key, st_label in [('unanswered','未做'),('answered','已做'),('wrong','曾做错')] %}
+        <a class="chip {{ 'active' if filters.status == st_key }}" href="{{ url_for(request.endpoint, search=filters.search, category=filters.category, tag=filters.tag, exam_point=filters.exam_point, type=filters.type, status='' if filters.status == st_key else st_key) }}">{{ st_label }}</a>
+        {% endfor %}
+        {% if choices.tag %}
+        <span class="chip-sep"></span>
+        <span class="chip-label">标签</span>
+        {% for value in choices.tag %}
+        <a class="chip chip-tag {{ 'active' if filters.tag == value }}" href="{{ url_for(request.endpoint, search=filters.search, category=filters.category, tag='' if filters.tag == value else value, exam_point=filters.exam_point, type=filters.type, status=filters.status) }}">{{ value }}</a>
+        {% endfor %}
+        {% endif %}
+      </div>
     </form>
+
     {% if incomplete %}<details class="sample-note"><summary>{{ incomplete }} 题待补全</summary><p>练习与考试会自动跳过，点击编辑即可修正。</p></details>{% endif %}
-    {% if questions %}<div class="table-wrap"><table class="question-table"><thead><tr><th>题号</th><th>题目</th><th>题型</th><th>章节</th><th>标签</th><th class="right">操作</th></tr></thead><tbody>
+    {% if questions %}<div class="table-wrap"><table class="question-table"><thead><tr><th>题号</th><th>题目</th><th>状态 / 题型</th><th>章节</th><th>标签</th><th class="right">操作</th></tr></thead><tbody>
     {% for q in questions %}<tr>
       <td class="question-id">{{ q.id }}{% if q.code %}<small class="muted block-sub">{{ q.code }}</small>{% endif %}</td>
       <td>
-        <a class="question-title" href="{{ url_for('show_question',qid=q.id) }}">{{ q.stem or '待补全题干' }}</a>
+        <a class="question-title" href="{{ url_for('show_question', qid=q.id, mode='sequential', **secondary_filters) }}">{{ q.stem or '待补全题干' }}</a>
         {% if q.stem_translate %}<small class="muted block-sub">{{ q.stem_translate }}</small>{% endif %}
         {% if q.exam_point %}<small class="quiet block-sub">考点：{{ q.exam_point }}</small>{% endif %}
         {% if q.issue %}<span class="data-issue">{{ q.issue }}</span>{% endif %}
         {% if scope == 'favorites' %}<form class="tag-form" method="post" action="{{ url_for('update_tag',qid=q.id) }}"><input type="hidden" name="next" value="{{ request.full_path }}"><input name="tag" value="{{ q.fav_tag or '' }}" placeholder="添加复习标签" aria-label="题目 {{ q.id }} 的标签"><button class="text-button">保存</button></form>{% elif q.fav_tag %}<small class="muted">收藏备注：{{ q.fav_tag }}</small>{% endif %}
       </td>
-      <td><span class="pill">{{ q.qtype }}</span>{% if q.stem_images or q.explanation_images %}<span class="pill meta-img">含图</span>{% endif %}</td>
+      <td>
+        {% if q.last_correct == 1 %}<span class="pill meta-basic">已对</span>{% elif q.last_correct == 0 %}<span class="pill meta-required">曾错</span>{% else %}<span class="pill">未做</span>{% endif %}
+        {% if q.stem_images or q.explanation_images %}<span class="pill meta-img">含图</span>{% endif %}
+      </td>
       <td class="quiet">{{ q.category }}</td>
-      <td><div class="tag-chips">{% if q.bank_category %}<a class="pill {{ 'meta-required' if q.bank_category == '必做题' else 'meta-basic' }}" href="{{ url_for(request.endpoint, bank_category=q.bank_category) }}">{{ q.bank_category }}</a>{% endif %}{% for t in q.tags %}<a class="pill meta-tag" href="{{ url_for(request.endpoint, tag=t) }}">{{ t }}</a>{% endfor %}{% if not q.bank_category and not q.tags %}<span class="quiet">{{ '未设定' if q.difficulty == '无' else q.difficulty }}</span>{% endif %}</div></td>
+      <td><div class="tag-chips">{% if q.bank_category and not active_bc %}<span class="pill {{ 'meta-required' if q.bank_category == '必做题' else 'meta-basic' }}">{{ q.bank_category }}</span>{% endif %}{% for t in q.tags %}<a class="pill meta-tag" href="{{ url_for(request.endpoint, search=filters.search, category=filters.category, tag=t, exam_point=filters.exam_point, status=filters.status) }}">{{ t }}</a>{% endfor %}</div></td>
       <td><div class="actions row-actions"><a class="icon-button" href="{{ url_for('edit_question',qid=q.id) }}" aria-label="编辑题目 {{ q.id }}" title="编辑">{{ icon('pen') }}</a><form method="post" action="{{ url_for('unfavorite' if q.favorite else 'favorite',qid=q.id) }}"><input type="hidden" name="next" value="{{ request.full_path }}"><button class="icon-button {{ 'saved' if q.favorite }}" aria-label="{{ '取消收藏' if q.favorite else '收藏' }}题目 {{ q.id }}" title="{{ '取消收藏' if q.favorite else '收藏' }}">{{ icon('star') }}</button></form></div></td>
     </tr>{% endfor %}
-    </tbody></table></div>{{ pagination(page,pages,total,filters) }}
-    {% else %}<div class="empty-state">{{ icon('search') }}<h3>{{ '还没有收藏的题目' if scope == 'favorites' else '暂时没有错题' if scope == 'wrong' else '没有找到相关题目' }}</h3><p>换个筛选条件，或从一道新的练习开始。</p><a class="button" href="{{ url_for('questions') }}">查看全部题目</a></div>{% endif %}
+    </tbody></table></div>{{ pagination(page,pages,total,secondary_filters) }}
+    {% else %}<div class="empty-state">{{ icon('search') }}<h3>{{ '还没有收藏的题目' if scope == 'favorites' else '暂时没有错题' if scope == 'wrong' else '没有找到相关题目' }}</h3><p>换个筛选条件，或切换左侧「全部 / 必做 / 基础」层级试试。</p><a class="button" href="{{ url_for(request.endpoint) }}">清空筛选</a></div>{% endif %}
   </section>
-  <div class="page-foot"><span>知识有迹可循，进步也是。</span><span>EXAM-MASTER · 你的学习工作台</span></div>
 </section>
 {% endblock %}

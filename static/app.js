@@ -189,3 +189,62 @@ if (lightbox && lightboxImg) {
     if (event.target === lightbox) lightbox.close();
   });
 }
+
+// Instant single-choice submit toggle + keyboard shortcuts on practice screen
+const answerForm = document.querySelector('#answer-form');
+const instantBtn = document.querySelector('[data-toggle-instant]');
+let instantSubmit = false;
+if (instantBtn) {
+  const INSTANT_KEY = 'exam_master_instant_submit';
+  try { instantSubmit = localStorage.getItem(INSTANT_KEY) === '1'; } catch { /* ignore */ }
+  function applyInstant(enabled) {
+    instantSubmit = enabled;
+    instantBtn.setAttribute('aria-pressed', String(enabled));
+    instantBtn.classList.toggle('active', enabled);
+    instantBtn.textContent = enabled ? '点选即交 · 开' : '点选即交';
+    try { localStorage.setItem(INSTANT_KEY, enabled ? '1' : '0'); } catch { /* ignore */ }
+  }
+  applyInstant(instantSubmit);
+  instantBtn.addEventListener('click', () => applyInstant(!instantSubmit));
+  if (answerForm) {
+    answerForm.querySelectorAll('input[type="radio"][name="answer"]').forEach(radio => {
+      radio.addEventListener('change', () => {
+        if (instantSubmit && !radio.disabled) answerForm.requestSubmit();
+      });
+    });
+  }
+}
+
+if (document.body.classList.contains('focus-screen')) {
+  document.addEventListener('keydown', event => {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.target.matches('input[type="text"],input[type="search"],textarea,select')) return;
+    const key = event.key;
+    const nextLink = document.querySelector('[data-next-link]');
+    const prevLink = document.querySelector('[data-prev-link]');
+    if (key === 'ArrowRight' && nextLink) { event.preventDefault(); nextLink.click(); return; }
+    if (key === 'ArrowLeft' && prevLink) { event.preventDefault(); prevLink.click(); return; }
+    if ((key === 's' || key === 'S')) {
+      const favBtn = document.querySelector('#favorite-form button');
+      if (favBtn) { event.preventDefault(); favBtn.click(); }
+      return;
+    }
+    if ((key === 'Enter' || key === ' ') && !event.target.matches('button,a')) {
+      if (nextLink) { event.preventDefault(); nextLink.click(); return; }
+      if (answerForm && answerForm.querySelector('input:checked')) { event.preventDefault(); answerForm.requestSubmit(); return; }
+    }
+    if (answerForm && !nextLink) {
+      const map = { '1': 'A', '2': 'B', '3': 'C', '4': 'D', '5': 'E', 'a': 'A', 'b': 'B', 'c': 'C', 'd': 'D', 'e': 'E' };
+      const letter = map[key.toLowerCase()];
+      if (letter) {
+        const input = answerForm.querySelector(`input[name="answer"][value="${letter}"]:not(:disabled)`);
+        if (input) {
+          event.preventDefault();
+          if (input.type === 'checkbox') input.checked = !input.checked;
+          else input.checked = true;
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      }
+    }
+  });
+}

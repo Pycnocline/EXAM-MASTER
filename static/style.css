@@ -440,3 +440,23 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 22px 0; }
 .extra-fields-body { display: grid; gap: 16px; margin-top: 16px; }
 .question-table th:nth-child(4) { width: 120px; }
 .question-table th:nth-child(5) { width: 130px; }
+
+/* Sidebar global scope switcher (全部 / 必做 / 基础) */
+.scope-switcher { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin-top: 10px; padding: 3px; border-radius: 8px; background: color-mix(in oklch, var(--fg) 5%, transparent); }
+.scope-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 6px 4px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 11px; font-weight: 500; cursor: pointer; line-height: 1.2; transition: background .15s, color .15s; }
+.scope-btn span { font-size: 10px; opacity: .78; font-variant-numeric: tabular-nums; }
+.scope-btn:hover { color: var(--fg); background: color-mix(in oklch, var(--surface) 60%, transparent); }
+.scope-btn.active { background: var(--surface); color: var(--fg); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+.scope-btn.active.is-req { color: var(--danger, #b71c1c); }
+.scope-btn.active.is-basic { color: var(--ok, #1b6b43); }
+
+/* Quick filter chips bar */
+.filters-v2 { display: grid; gap: 10px; }
+.filter-row-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.filter-row-main .search-field { flex: 1; min-width: 220px; }
+.chip-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.chip-label { font-size: 11px; color: var(--muted); margin-right: 2px; font-weight: 500; }
+.chip-sep { width: 1px; height: 14px; background: var(--border); margin: 0 4px; }
+.chip { display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); font-size: 12px; text-decoration: none; transition: all .12s; }
+.chip:hover { border-color: var(--fg); color: var(--fg); }
+.chip.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 500; }

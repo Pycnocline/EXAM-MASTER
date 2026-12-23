@@ -105,6 +105,14 @@ def init_db():
     conn.execute('CREATE INDEX IF NOT EXISTS idx_questions_bank_id ON questions(bank_id)')
     conn.execute('CREATE INDEX IF NOT EXISTS idx_questions_bank_cat ON questions(bank_id, category)')
     conn.execute('CREATE INDEX IF NOT EXISTS idx_questions_bank_ep ON questions(bank_id, exam_point)')
+    conn.execute('''CREATE TABLE IF NOT EXISTS user_scope_progress (
+        user_id INTEGER NOT NULL,
+        bank_id INTEGER NOT NULL,
+        bank_category TEXT NOT NULL DEFAULT '',
+        current_seq_qid TEXT,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (user_id, bank_id, bank_category)
+    )''')
     conn.execute('CREATE INDEX IF NOT EXISTS idx_questions_bank_bc ON questions(bank_id, bank_category)')
     conn.commit()
 
@@ -164,10 +172,19 @@ def delete_bank(bank_id):
         conn.execute('DELETE FROM favorites WHERE question_id IN (SELECT id FROM questions WHERE bank_id=?)', (bank_id,))
         conn.execute('DELETE FROM questions WHERE bank_id=?', (bank_id,))
         conn.execute('DELETE FROM user_bank_progress WHERE bank_id=?', (bank_id,))
+        conn.execute('DELETE FROM user_scope_progress WHERE bank_id=?', (bank_id,))
         conn.execute('DELETE FROM banks WHERE id=?', (bank_id,))
 
 
-def get_seq_qid(user_id, bank_id):
+def get_seq_qid(user_id, bank_id, bank_category=''):
+    bc = str(bank_category or '').strip()
+    if bc:
+        row = query(
+            'SELECT current_seq_qid FROM user_scope_progress WHERE user_id=? AND bank_id=? AND bank_category=?',
+            (user_id, bank_id, bc),
+            one=True,
+        )
+        return row['current_seq_qid'] if row and row['current_seq_qid'] else None
     row = query(
         'SELECT current_seq_qid FROM user_bank_progress WHERE user_id=? AND bank_id=?',
         (user_id, bank_id),
@@ -181,8 +198,19 @@ def get_seq_qid(user_id, bank_id):
     return None
 
 
-def set_seq_qid(user_id, bank_id, qid):
+def set_seq_qid(user_id, bank_id, qid, bank_category=''):
+    bc = str(bank_category or '').strip()
     with get_db() as conn:
+        if bc:
+            conn.execute(
+                '''INSERT INTO user_scope_progress (user_id, bank_id, bank_category, current_seq_qid, updated_at)
+                   VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+                   ON CONFLICT(user_id, bank_id, bank_category) DO UPDATE SET
+                     current_seq_qid=excluded.current_seq_qid,
+                     updated_at=CURRENT_TIMESTAMP''',
+                (user_id, bank_id, bc, qid),
+            )
+            return
         conn.execute(
             '''INSERT INTO user_bank_progress (user_id, bank_id, current_seq_qid, updated_at)
                VALUES (?, ?, ?, CURRENT_TIMESTAMP)

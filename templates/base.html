@@ -24,6 +24,15 @@
       </select>
     </form>
     {% endif %}
+    {% if bc_options %}
+    <form class="scope-switcher" method="post" action="{{ url_for('switch_scope') }}" aria-label="切换题目层级">
+      <input type="hidden" name="next" value="{{ request.path if request.endpoint in ('index','statistics','questions','favorites','wrong','modes','banks') else url_for('questions') }}">
+      <button type="submit" name="bank_category" value="" class="scope-btn {{ 'active' if not active_bc }}" title="全部题目（{{ bank_total_all }}题）">全部<span>{{ bank_total_all }}</span></button>
+      {% for item in bc_options %}
+      <button type="submit" name="bank_category" value="{{ item.name }}" class="scope-btn {{ 'active' if active_bc == item.name }} {{ 'is-req' if item.name == '必做题' else 'is-basic' }}" title="{{ item.name }}（{{ item.count }}题）">{{ item.name|replace('题','') }}<span>{{ item.count }}</span></button>
+      {% endfor %}
+    </form>
+    {% endif %}
     <span class="nav-label">学习工作台</span>
     <nav class="nav-list" aria-label="主导航">
       {% for endpoint, label, glyph in [('index','概览','grid'),('questions','题库','book'),('banks','题库管理','upload'),('modes','专注练习与考试','pen'),('history','学习记录','history'),('statistics','学习统计','grid')] %}
@@ -41,7 +50,7 @@
   </aside>
   {% endif %}
   <div class="{{ 'workspace' if g.user else 'auth-workspace' }}">
-    {% if g.user %}<header class="topbar"><div class="topbar-left"><span class="breadcrumb">{{ active_bank.name if active_bank else '我的学习空间' }}<span>/</span><strong>{{ self.title() }}</strong></span></div><span class="quiet small">{{ today }}</span></header>{% endif %}
+    {% if g.user %}<header class="topbar"><div class="topbar-left"><span class="breadcrumb">{{ active_bank.name if active_bank else '我的学习空间' }}{% if active_bc %}<span class="pill {{ 'meta-required' if active_bc == '必做题' else 'meta-basic' }}">{{ active_bc }}</span>{% endif %}<span>/</span><strong>{{ self.title() }}</strong></span></div><span class="quiet small">{{ today }}</span></header>{% endif %}
     <main id="main" tabindex="-1">
       {% for category, message in get_flashed_messages(with_categories=true) %}<div class="notice {{ category }}" role="status">{{ message }}</div>{% endfor %}
       {% block content %}{% endblock %}

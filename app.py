@@ -43,6 +43,29 @@ def current_bank():
     return banks[0] if banks else {'id': DEFAULT_BANK_ID, 'name': '默认题库', 'description': ''}
 
 
+def bank_category_options(bank_id):
+    rows = query(
+        'SELECT bank_category AS name, COUNT(*) AS n FROM questions '
+        'WHERE bank_id=? AND bank_category IS NOT NULL AND bank_category!="" GROUP BY bank_category',
+        (bank_id,),
+    )
+    order = {'必做题': 0, '基础题': 1}
+    items = [{'name': r['name'], 'count': r['n']} for r in rows]
+    items.sort(key=lambda item: (order.get(item['name'], 99), item['name']))
+    return items
+
+
+def current_bank_category(bank_id=None):
+    target_bank_id = bank_id if bank_id is not None else current_bank()['id']
+    bc = str(session.get('bank_category') or '').strip()
+    if not bc:
+        return ''
+    valid = {item['name'] for item in bank_category_options(target_bank_id)}
+    if bc in valid:
+        return bc
+    return ''
+
+
 @app.before_request
 def current_user():
     g.user = query('SELECT * FROM users WHERE id=?', (session.get('user_id'),), one=True)
@@ -50,27 +73,39 @@ def current_user():
         return redirect(url_for('login'))
     if g.user:
         g.bank = current_bank()
+        g.bank_category = current_bank_category(g.bank['id'])
 
 
 @app.context_processor
 def shared_context():
     if not getattr(g, 'user', None):
         return dict(types=TYPES, letters=LETTERS, today=datetime.now().strftime('%Y年%m月%d日'),
-                    type_counts={}, bank_total=0, banks=[], active_bank=None, active_seq_qid=None)
+                    type_counts={}, bank_total=0, bank_total_all=0, banks=[], active_bank=None,
+                    active_bc='', bc_options=[], active_seq_qid=None)
     bank = getattr(g, 'bank', None) or current_bank()
-    counts = {
-        row['qtype']: row['n']
-        for row in query('SELECT qtype,COUNT(*) AS n FROM questions WHERE bank_id=? GROUP BY qtype', (bank['id'],))
-    }
+    active_bc = getattr(g, 'bank_category', '')
+    bc_options = bank_category_options(bank['id'])
+    bank_total_all = query('SELECT COUNT(*) AS n FROM questions WHERE bank_id=?', (bank['id'],), one=True)['n']
+    if active_bc:
+        count_rows = query(
+            'SELECT qtype,COUNT(*) AS n FROM questions WHERE bank_id=? AND bank_category=? GROUP BY qtype',
+            (bank['id'], active_bc),
+        )
+    else:
+        count_rows = query('SELECT qtype,COUNT(*) AS n FROM questions WHERE bank_id=? GROUP BY qtype', (bank['id'],))
+    counts = {row['qtype']: row['n'] for row in count_rows}
     return dict(
         types=TYPES,
         letters=LETTERS,
         today=datetime.now().strftime('%Y年%m月%d日'),
         type_counts={key: counts[key] for key in TYPES if key in counts},
         bank_total=sum(counts.values()),
+        bank_total_all=bank_total_all,
         banks=list_banks(),
         active_bank=bank,
-        active_seq_qid=get_seq_qid(g.user['id'], bank['id']),
+        active_bc=active_bc,
+        bc_options=bc_options,
+        active_seq_qid=get_seq_qid(g.user['id'], bank['id'], active_bc),
     )
 
 
@@ -140,6 +175,18 @@ def banks():
     return render_template('banks.html', bank_items=items)
 
 
+@app.post('/banks/scope')
+def switch_scope():
+    bank = current_bank()
+    bc = request.form.get('bank_category', '').strip()
+    valid = {item['name'] for item in bank_category_options(bank['id'])}
+    session['bank_category'] = bc if bc in valid else ''
+    next_url = request.form.get('next') or url_for('questions')
+    if not next_url.startswith('/'):
+        next_url = url_for('questions')
+    return redirect(next_url)
+
+
 @app.post('/banks/switch')
 def switch_bank():
     bank_id = request.form.get('bank_id', type=int)
@@ -195,9 +242,13 @@ def delete_bank_route(bank_id):
 
 def filters(scope='all', bank_id=None):
     target_bank_id = bank_id if bank_id is not None else current_bank()['id']
-    keys = ('search', 'type', 'category', 'bank_category', 'tag', 'exam_point', 'difficulty')
+    keys = ('search', 'type', 'category', 'bank_category', 'tag', 'exam_point', 'difficulty', 'status')
     values = {key: request.values.get(key, '').strip() for key in keys}
     values['search'] = values['search'] or request.values.get('query', '').strip()
+    if 'bank_category' not in request.values:
+        values['bank_category'] = current_bank_category(target_bank_id)
+    elif values['bank_category'] == 'all':
+        values['bank_category'] = ''
     clauses = ['q.bank_id=?']
     params = [target_bank_id]
     if values['search']:
@@ -217,6 +268,15 @@ def filters(scope='all', bank_id=None):
     if values['exam_point'] and values['exam_point'] != 'all':
         clauses.append('q.exam_point LIKE ?')
         params.append('%' + values['exam_point'] + '%')
+    if values['status'] == 'unanswered':
+        clauses.append('NOT EXISTS (SELECT 1 FROM history h WHERE h.question_id=q.id AND h.user_id=?)')
+        params.append(g.user['id'])
+    elif values['status'] == 'answered':
+        clauses.append('EXISTS (SELECT 1 FROM history h WHERE h.question_id=q.id AND h.user_id=?)')
+        params.append(g.user['id'])
+    elif values['status'] == 'wrong':
+        clauses.append('EXISTS (SELECT 1 FROM history h WHERE h.question_id=q.id AND h.user_id=? AND h.correct=0)')
+        params.append(g.user['id'])
     if scope in ('favorites', 'wrong'):
         table = 'favorites' if scope == 'favorites' else 'history'
         clauses.append(
@@ -259,11 +319,18 @@ def question_list(scope='all'):
     pages = max(1, (total + 19) // 20)
     page = min(max(1, request.args.get('page', 1, type=int)), pages)
     rows = query(
-        'SELECT q.*, f.tag AS fav_tag, f.id IS NOT NULL AS favorite FROM questions q '
+        'SELECT q.*, f.tag AS fav_tag, f.id IS NOT NULL AS favorite, '
+        '(SELECT h.correct FROM history h WHERE h.question_id=q.id AND h.user_id=? ORDER BY h.id DESC LIMIT 1) AS last_correct '
+        'FROM questions q '
         'LEFT JOIN favorites f ON f.question_id=q.id AND f.user_id=?' + where +
         ' ORDER BY CAST(q.id AS INTEGER), q.id LIMIT 20 OFFSET ?',
-        [g.user['id'], *params, (page - 1) * 20],
+        [g.user['id'], g.user['id'], *params, (page - 1) * 20],
     )
+    active_bc = current_bank_category()
+    secondary_filters = {
+        k: v for k, v in values.items()
+        if v and (k != 'bank_category' or v != active_bc)
+    }
     return render_template(
         'questions.html',
         questions=[unpack(row) for row in rows],
@@ -272,6 +339,7 @@ def question_list(scope='all'):
         page=page,
         pages=pages,
         filters=values,
+        secondary_filters=secondary_filters,
         choices=choices(),
         incomplete=total - len(practice_ids(scope)),
     )
@@ -442,41 +510,53 @@ def index():
     uid = g.user['id']
     bank = current_bank()
     bid = bank['id']
+    active_bc = current_bank_category(bid)
+    bc_sql = ' AND q.bank_category=?' if active_bc else ''
+    bc_params = (active_bc,) if active_bc else ()
     stats = query(
-        'SELECT COUNT(*) AS attempts, COALESCE(SUM(h.correct),0) AS correct '
-        'FROM history h JOIN questions q ON q.id=h.question_id WHERE h.user_id=? AND q.bank_id=?',
-        (uid, bid),
+        'SELECT COUNT(*) AS attempts, COALESCE(SUM(h.correct),0) AS correct FROM history h '
+        f'JOIN questions q ON q.id=h.question_id WHERE h.user_id=? AND q.bank_id=?{bc_sql}',
+        (uid, bid, *bc_params),
         one=True,
     )
-    stats['total'] = query('SELECT COUNT(*) AS n FROM questions WHERE bank_id=?', (bid,), one=True)['n']
+    stats['total'] = query(
+        f'SELECT COUNT(*) AS n FROM questions q WHERE q.bank_id=?{bc_sql}',
+        (bid, *bc_params),
+        one=True,
+    )['n']
     stats['answered'] = query(
         'SELECT COUNT(DISTINCT h.question_id) AS n FROM history h '
-        'JOIN questions q ON q.id=h.question_id WHERE h.user_id=? AND q.bank_id=?',
-        (uid, bid),
+        f'JOIN questions q ON q.id=h.question_id WHERE h.user_id=? AND q.bank_id=?{bc_sql}',
+        (uid, bid, *bc_params),
         one=True,
     )['n']
     stats['accuracy'] = round(100 * stats['correct'] / stats['attempts']) if stats['attempts'] else 0
     stats['progress'] = round(100 * stats['answered'] / stats['total']) if stats['total'] else 0
     stats['wrong'] = query(
         'SELECT COUNT(DISTINCT h.question_id) AS n FROM history h JOIN questions q '
-        'ON q.id=h.question_id WHERE h.user_id=? AND q.bank_id=? AND h.correct=0',
-        (uid, bid),
+        f'ON q.id=h.question_id WHERE h.user_id=? AND q.bank_id=?{bc_sql} AND h.correct=0',
+        (uid, bid, *bc_params),
         one=True,
     )['n']
     groups = {}
-    for field in ('category', 'bank_category', 'difficulty'):
-        extra = f' AND q.{field}!=""' if field == 'bank_category' else ''
+    for field in ('category', 'difficulty'):
         groups[field] = query(
             f'SELECT COALESCE(NULLIF(q.{field},""),"未分类") AS name, '
             f'COUNT(*) AS n, ROUND(AVG(h.correct)*100) AS accuracy FROM history h '
-            f'JOIN questions q ON h.question_id=q.id WHERE h.user_id=? AND q.bank_id=?{extra} GROUP BY q.{field}',
-            (uid, bid),
+            f'JOIN questions q ON h.question_id=q.id WHERE h.user_id=? AND q.bank_id=?{bc_sql} GROUP BY q.{field}',
+            (uid, bid, *bc_params),
         )
+    groups['bank_category'] = query(
+        'SELECT q.bank_category AS name, COUNT(*) AS n, ROUND(AVG(h.correct)*100) AS accuracy '
+        'FROM history h JOIN questions q ON h.question_id=q.id '
+        'WHERE h.user_id=? AND q.bank_id=? AND q.bank_category!="" GROUP BY q.bank_category',
+        (uid, bid),
+    )
     groups['tag'] = query(
         'SELECT j.value AS name, COUNT(*) AS n, ROUND(AVG(h.correct)*100) AS accuracy '
         'FROM history h JOIN questions q ON h.question_id=q.id, json_each(q.tags) j '
-        'WHERE h.user_id=? AND q.bank_id=? AND j.value!="" GROUP BY j.value ORDER BY n DESC',
-        (uid, bid),
+        f'WHERE h.user_id=? AND q.bank_id=?{bc_sql} AND j.value!="" GROUP BY j.value ORDER BY n DESC',
+        (uid, bid, *bc_params),
     )
     recent = query(
         'SELECT * FROM exam_sessions WHERE user_id=? AND bank_id=? AND completed=1 ORDER BY id DESC LIMIT 5',
@@ -484,8 +564,8 @@ def index():
     )
     worst = query(
         'SELECT q.id,q.stem,COUNT(*) AS n FROM history h JOIN questions q ON q.id=h.question_id '
-        'WHERE h.user_id=? AND q.bank_id=? AND h.correct=0 GROUP BY q.id ORDER BY n DESC LIMIT 5',
-        (uid, bid),
+        f'WHERE h.user_id=? AND q.bank_id=?{bc_sql} AND h.correct=0 GROUP BY q.id ORDER BY n DESC LIMIT 5',
+        (uid, bid, *bc_params),
     )
     return render_template('dashboard.html', stats=stats, groups=groups, recent=recent, worst=worst)
 
@@ -509,6 +589,7 @@ def reset_history():
         conn.execute('DELETE FROM history WHERE user_id=?', (g.user['id'],))
         conn.execute('UPDATE users SET current_seq_qid=NULL WHERE id=?', (g.user['id'],))
         conn.execute('DELETE FROM user_bank_progress WHERE user_id=?', (g.user['id'],))
+        conn.execute('DELETE FROM user_scope_progress WHERE user_id=?', (g.user['id'],))
     flash('答题历史与顺序进度已重置。', 'success')
     return redirect(url_for('index'))
 
@@ -533,8 +614,10 @@ def practice(mode):
         for row in query('SELECT DISTINCT question_id FROM history WHERE user_id=?', (g.user['id'],))
     }
     remaining = [qid for qid in ids if qid not in answered] if mode in ('random', 'sequential') else ids
+    values, _, _ = filters(bank_id=bank['id'])
+    effective_bc = values.get('bank_category', '')
     if mode == 'sequential':
-        saved = get_seq_qid(g.user['id'], bank['id'])
+        saved = get_seq_qid(g.user['id'], bank['id'], effective_bc)
         qid = saved if saved in ids else next(iter(remaining or ids), None)
     else:
         qid = random.choice(remaining) if remaining else None
@@ -553,7 +636,14 @@ def show_question(qid, mode=None):
     bid = row['bank_id']
     ids = practice_ids(mode, bank_id=bid)
     values, _, _ = filters(bank_id=bid)
-    practice_filters = {key: value for key, value in values.items() if value}
+    active_bc = current_bank_category(bid)
+    effective_bc = values.get('bank_category', '')
+    practice_filters = {
+        key: value for key, value in values.items()
+        if value and (key != 'bank_category' or value != active_bc)
+    }
+    if 'bank_category' in request.args and request.args.get('bank_category') != active_bc:
+        practice_filters['bank_category'] = request.args.get('bank_category', '')
     answered = {
         item['question_id']
         for item in query('SELECT DISTINCT question_id FROM history WHERE user_id=?', (uid,))
@@ -563,9 +653,11 @@ def show_question(qid, mode=None):
         (request.args.get('attempt'), uid, qid),
         one=True,
     )
-    start = ids.index(qid) + 1 if qid in ids else 0
+    cur_idx = ids.index(qid) if qid in ids else -1
+    start = cur_idx + 1 if cur_idx >= 0 else 0
     following = ids[start:] + ids[:start]
     next_id = next((item for item in following if item not in answered | {qid}), next(iter(following), None))
+    prev_id = ids[cur_idx - 1] if cur_idx > 0 else (ids[-1] if len(ids) > 1 else None)
     if request.method == 'POST':
         if row['issue']:
             flash('请先在题库管理中补全这道题。', 'error')
@@ -580,16 +672,17 @@ def show_question(qid, mode=None):
                 (uid, qid, answer, correct),
             ).lastrowid
         if mode == 'sequential':
-            set_seq_qid(uid, bid, next_id)
+            set_seq_qid(uid, bid, next_id, effective_bc)
         return redirect(url_for('show_question', qid=qid, mode=mode, attempt=attempt, **practice_filters))
     if mode == 'sequential' and not result:
-        set_seq_qid(uid, bid, qid)
+        set_seq_qid(uid, bid, qid, effective_bc)
     favorite = query('SELECT * FROM favorites WHERE user_id=? AND question_id=?', (uid, qid), one=True)
     next_url = (
         url_for('show_question', qid=next_id, mode=mode, **practice_filters)
         if mode == 'sequential' and next_id
         else url_for('practice', mode=mode if mode != 'single' else 'random', **practice_filters)
     )
+    prev_url = url_for('show_question', qid=prev_id, mode=mode, **practice_filters) if prev_id else None
     return render_template(
         'question.html',
         question=row,
@@ -597,7 +690,8 @@ def show_question(qid, mode=None):
         result=result,
         favorite=favorite,
         next_url=next_url,
-        position=ids.index(qid) + 1 if qid in ids else 1,
+        prev_url=prev_url,
+        position=cur_idx + 1 if cur_idx >= 0 else 1,
         total=len(ids),
         answered=len(set(ids) & answered),
         practice_filters=practice_filters,
@@ -630,7 +724,9 @@ def bookmark(qid):
 @app.get('/modes')
 def modes():
     bank = current_bank()
-    selected_bc = request.args.get('bank_category', '').strip()
+    selected_bc = request.args.get('bank_category', '').strip() or current_bank_category(bank['id'])
+    if selected_bc == 'all':
+        selected_bc = ''
     if selected_bc:
         total = query(
             'SELECT COUNT(*) AS n FROM questions WHERE bank_id=? AND bank_category=?',
@@ -639,18 +735,12 @@ def modes():
         )['n']
     else:
         total = query('SELECT COUNT(*) AS n FROM questions WHERE bank_id=?', (bank['id'],), one=True)['n']
-    bc_counts = {
-        row['bank_category']: row['n']
-        for row in query(
-            'SELECT bank_category, COUNT(*) AS n FROM questions WHERE bank_id=? AND bank_category!="" GROUP BY bank_category',
-            (bank['id'],),
-        )
-    }
-    bank_total = query('SELECT COUNT(*) AS n FROM questions WHERE bank_id=?', (bank['id'],), one=True)['n']
+    bc_counts = {item['name']: item['count'] for item in bank_category_options(bank['id'])}
+    bank_total_all = query('SELECT COUNT(*) AS n FROM questions WHERE bank_id=?', (bank['id'],), one=True)['n']
     return render_template(
         'modes.html',
         total=total,
-        bank_total=bank_total,
+        bank_total_all=bank_total_all,
         bc_counts=bc_counts,
         selected_bc=selected_bc,
         choices=choices(bank['id']),

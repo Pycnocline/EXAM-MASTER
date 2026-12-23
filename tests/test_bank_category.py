@@ -106,3 +106,43 @@ class BankCategoryTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+    def test_global_scope_switcher_persistence_and_status_filter(self):
+        raw_payload = [
+            {
+                'id': 2001, 'section_name': '飞机一般知识', 'bank_category': '必做题', 'type': 1,
+                'stem': {'text': 'Req Alpha', 'translate': '必做A', 'images': []},
+                'exam_point': {'name': 'EP1'}, 'tags': [{'name': '变形题'}],
+                'analysis': {'text': 'ok', 'images': []}, 'teacher_guidance': {'text': '', 'images': []},
+                'single_choice': {'options': [{'index': 'A', 'content': 'A'}, {'index': 'B', 'content': 'B'}], 'answer': 'A'},
+            },
+            {
+                'id': 2002, 'section_name': '飞机一般知识', 'bank_category': '基础题', 'type': 1,
+                'stem': {'text': 'Basic Beta', 'translate': '基础B', 'images': []},
+                'exam_point': {'name': 'EP2'}, 'tags': [{'name': '变形题'}],
+                'analysis': {'text': 'ok', 'images': []}, 'teacher_guidance': {'text': '', 'images': []},
+                'single_choice': {'options': [{'index': 'A', 'content': 'A'}, {'index': 'B', 'content': 'B'}], 'answer': 'B'},
+            },
+        ]
+        with exam_app.app.app_context():
+            bank = db.create_bank('全局切换测试', 'desc')
+            db.import_json(json.dumps(raw_payload, ensure_ascii=False), bank_id=bank['id'])
+        self.client.post('/banks/switch', data={'bank_id': bank['id']})
+        self.client.post('/banks/scope', data={'bank_category': '必做题', 'next': '/questions'})
+
+        # Questions, practice, and index should all stay in 必做题 automatically
+        q_html = self.client.get('/questions').get_data(as_text=True)
+        self.assertIn('Req Alpha', q_html)
+        self.assertNotIn('Basic Beta', q_html)
+
+        p_resp = self.client.get('/practice/sequential', follow_redirects=True)
+        p_html = p_resp.get_data(as_text=True)
+        self.assertIn('Req Alpha', p_html)
+        self.assertNotIn('Basic Beta', p_html)
+
+        # Answer Req Alpha, then verify status=unanswered vs status=answered
+        self.client.post(p_resp.request.full_path, data={'answer': 'A'})
+        unans_html = self.client.get('/questions?status=unanswered').get_data(as_text=True)
+        self.assertNotIn('Req Alpha', unans_html)
+        ans_html = self.client.get('/questions?status=answered').get_data(as_text=True)
+        self.assertIn('Req Alpha', ans_html)
